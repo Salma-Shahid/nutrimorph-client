@@ -1,5 +1,9 @@
 {
   "enabledPlugins": {
     "expo@claude-plugins-official": true
+  },
+  "permissions": {
+    "deny": ["Read(**/.env*)", "Edit(**/.env*)", "Write(**/.env*)"],
+    "ask": ["Bash(git push *)", "Bash(eas build *)"]
   }
 }

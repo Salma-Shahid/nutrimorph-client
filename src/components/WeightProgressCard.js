@@ -17,6 +17,7 @@ const CHART_POINTS = 14;
 const PAD = { top: 14, bottom: 12, left: 12, right: 58 };
 const MIN_CARD_HEIGHT = 248;
 const FACE_PADDING = 14;
+const CARD_BORDER = 1;
 
 const formatDate = (value) => {
   const date = new Date(value);
@@ -41,7 +42,12 @@ export default function WeightProgressCard({
   // Both faces are absolutely positioned, so the card is sized to the stats
   // content (which grows with font scaling) instead of a fixed height.
   const [statsHeight, setStatsHeight] = useState(0);
-  const cardHeight = Math.max(MIN_CARD_HEIGHT, statsHeight + FACE_PADDING * 2);
+  // + card border (top+bottom) and a small buffer so the last stats row and
+  // disclaimer never clip against the rounded bottom edge.
+  const cardHeight = Math.max(
+    MIN_CARD_HEIGHT,
+    statsHeight + FACE_PADDING * 2 + CARD_BORDER * 2 + 6,
+  );
 
   // Full account history, oldest → newest, with invalid rows dropped.
   const history = useMemo(() => {
@@ -270,7 +276,7 @@ export default function WeightProgressCard({
         <View style={styles.heading}>
           <View style={styles.headingText}>
             <Text style={[styles.title, { color: colors.text }]} numberOfLines={1}>
-              {goal === "gain" ? "Track your Gain" : "Track your Loss"}
+              Weight Progress
             </Text>
             <Text
               style={[styles.subtitle, { color: history.length > 1 ? trendColor : colors.textSecondary }]}

@@ -7,12 +7,14 @@ import {
   TouchableOpacity,
   SafeAreaView,
   RefreshControl,
-  Alert,
 } from "react-native";
+import { Alert } from "../components/AppDialog";
 import { Ionicons } from "@expo/vector-icons";
 import { BADGES_DATA } from "../constants/badges";
 import { useAuthStore, getThemeColors } from "../store/useAuthStore";
 import LottieFeedback from "../components/LottieFeedback";
+import GemsStreakCard from "../components/GemsStreakCard";
+import { useFocusEffect } from "@react-navigation/native";
 
 // Badge count seen per user this session, so the celebration plays only
 // when something new was unlocked (not on every visit).
@@ -24,9 +26,17 @@ export default function AchievementsScreen({ navigation }) {
   const refreshUserProfile = useAuthStore((state) => state.refreshUserProfile);
   const [refreshing, setRefreshing] = useState(false);
   const colors = getThemeColors(theme);
+  // Bumped on focus / pull-to-refresh so the gems card re-fetches balance.
+  const [gemsRefreshKey, setGemsRefreshKey] = useState(0);
+  useFocusEffect(
+    React.useCallback(() => {
+      setGemsRefreshKey((key) => key + 1);
+    }, []),
+  );
 
   const handleRefresh = async () => {
     setRefreshing(true);
+    setGemsRefreshKey((key) => key + 1);
     try {
       const result = await refreshUserProfile({ force: true });
       if (!result.success && !result.sessionExpired) {
@@ -156,6 +166,12 @@ export default function AchievementsScreen({ navigation }) {
             </Text>
           </View>
         </View>
+
+        <GemsStreakCard
+          colors={colors}
+          refreshKey={gemsRefreshKey}
+          onUpgrade={() => navigation?.navigate?.("SubscriptionScreen")}
+        />
 
         {categories.map((cat) => {
           const catBadges = (BADGES_DATA || []).filter(

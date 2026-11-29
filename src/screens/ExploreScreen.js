@@ -9,10 +9,10 @@ import {
   FlatList,
   ActivityIndicator,
   Modal,
-  Alert,
   RefreshControl,
   TextInput,
 } from "react-native";
+import { Alert } from "../components/AppDialog";
 import { Ionicons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useAuthStore, getThemeColors } from "../store/useAuthStore";

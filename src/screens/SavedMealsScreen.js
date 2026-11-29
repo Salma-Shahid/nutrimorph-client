@@ -6,8 +6,8 @@ import {
   FlatList,
   TouchableOpacity,
   ActivityIndicator,
-  Alert,
 } from "react-native";
+import { Alert } from "../components/AppDialog";
 import { Ionicons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useFocusEffect } from "@react-navigation/native";
@@ -104,13 +104,7 @@ export default function SavedMealsScreen({ navigation }) {
       }
     };
 
-    if (typeof window !== "undefined" && window.confirm) {
-      if (
-        window.confirm("Are you sure you want to delete this saved recipe?")
-      ) {
-        confirmDelete();
-      }
-    } else {
+    {
       Alert.alert(
         "Delete Recipe",
         "Are you sure you want to delete this saved recipe?",

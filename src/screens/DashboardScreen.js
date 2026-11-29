@@ -7,10 +7,10 @@ import {
   TouchableOpacity,
   Modal,
   FlatList,
-  Alert,
   TextInput,
   RefreshControl,
 } from "react-native";
+import { Alert } from "../components/AppDialog";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import { useFocusEffect } from "@react-navigation/native";
@@ -86,6 +86,8 @@ export default function DashboardScreen({ navigation }) {
   // Gems/streak status from the server; refreshKey re-fetches it.
   const [gemStatus, setGemStatus] = useState(null);
   const [gemsRefreshKey, setGemsRefreshKey] = useState(0);
+  // Store value is written by GemsStreakCard on every fetch/earn/revive.
+  const gemCount = Number(user?.gems ?? gemStatus?.gems ?? 0) || 0;
 
   // Device local date in YYYY-MM-DD format
   const getLocalDate = () => {
@@ -508,6 +510,31 @@ export default function DashboardScreen({ navigation }) {
           </View>
 
           <View style={styles.headerBadges}>
+            {/* Live gem balance (store-backed, so earn/spend anywhere updates it). */}
+            <TouchableOpacity
+              style={[
+                styles.badge,
+                {
+                  backgroundColor: "rgba(24, 201, 122, 0.10)",
+                  borderWidth: 1,
+                  borderColor: "rgba(24, 201, 122, 0.35)",
+                },
+              ]}
+              onPress={() => navigation.navigate("Achievements")}
+              accessibilityRole="button"
+              accessibilityLabel={`${gemCount} gems. Open Awards`}
+            >
+              <Ionicons
+                name="diamond"
+                size={13}
+                color="#18c97a"
+                style={{ marginRight: 4 }}
+              />
+              <Text style={{ color: "#18c97a", fontSize: 11, fontWeight: "bold" }}>
+                {gemCount}
+              </Text>
+            </TouchableOpacity>
+
             <TouchableOpacity
               style={[
                 styles.badge,

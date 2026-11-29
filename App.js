@@ -27,6 +27,7 @@ import {
   resetRevenueCatUser,
 } from "./src/services/revenueCat";
 
+import { AppDialogHost } from "./src/components/AppDialog";
 import AppNavigator from "./src/navigation/AppNavigator";
 import LogFoodScreen from "./src/screens/LogFoodScreen";
 import LoginScreen from "./src/screens/LoginScreen";
@@ -180,6 +181,7 @@ export default function App() {
           )}
         </Stack.Navigator>
       </NavigationContainer>
+      <AppDialogHost />
     </SafeAreaProvider>
   );
 }

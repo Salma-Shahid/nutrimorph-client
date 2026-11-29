@@ -4,10 +4,10 @@ import {
   Text,
   TouchableOpacity,
   StyleSheet,
-  Alert,
   Platform,
   AppState,
 } from "react-native";
+import { Alert } from "./AppDialog";
 import axios from "axios";
 import { Ionicons } from "@expo/vector-icons";
 import {
@@ -254,34 +254,19 @@ export default function DeviceSyncSection({ onSyncSuccess }) {
     });
     onSyncSuccessRef.current?.(Number(user?.dailySteps) || 0);
     const msg = "Device successfully disconnected.";
-    if (Platform.OS === "web") {
-      alert(msg);
-    } else {
-      Alert.alert("Disconnected", msg);
-    }
+    Alert.alert("Disconnected", msg);
   };
 
   const handleToggleSync = async () => {
     if (!Pedometer) {
       const message =
         "Step tracking native module is unavailable in Expo Go. Please test on a native dev/preview build.";
-      if (Platform.OS === "web") {
-        alert(message);
-      } else {
-        Alert.alert("Native Feature Unavailable", message);
-      }
+      Alert.alert("Native Feature Unavailable", message);
       return;
     }
 
     if (isSynced) {
-      if (Platform.OS === "web") {
-        const confirmDisconnect = window.confirm(
-          "Are you sure you want to disconnect your health tracking device?",
-        );
-        if (confirmDisconnect) {
-          executeDisconnect();
-        }
-      } else {
+      {
         Alert.alert(
           "Disconnect Device",
           "Are you sure you want to disconnect your health tracking device?",
@@ -310,11 +295,7 @@ export default function DeviceSyncSection({ onSyncSuccess }) {
             setSyncing(false);
             const message =
               "Physical activity permission is required to track steps.";
-            if (Platform.OS === "web") {
-              alert(message);
-            } else {
-              Alert.alert("Permission Denied", message);
-            }
+            Alert.alert("Permission Denied", message);
             return;
           }
 
@@ -323,11 +304,7 @@ export default function DeviceSyncSection({ onSyncSuccess }) {
             setSyncing(false);
             const message =
               "Pedometer is unavailable on this device. Physical step sensors are not available in most emulators.";
-            if (Platform.OS === "web") {
-              alert(message);
-            } else {
-              Alert.alert("Not Available", message);
-            }
+            Alert.alert("Not Available", message);
             return;
           }
 
@@ -364,27 +341,22 @@ export default function DeviceSyncSection({ onSyncSuccess }) {
             : "Step updates will sync while the app is active. Background access was not granted.";
           const successMsg = `Successfully connected with ${providerName}. Synced ${syncedSteps} steps. ${trackingStatus}`;
 
-          if (Platform.OS === "web") {
-            alert(`Success \n${successMsg}`);
-          } else {
-            Alert.alert("Success", successMsg);
-          }
+          Alert.alert("Success", successMsg);
         } catch (error) {
           setSyncing(false);
           console.log("Sync error details:", error);
           const errorMsg =
             error?.message ||
             "Could not connect to the pedometer or read today's steps.";
-          if (Platform.OS === "web") {
-            alert(errorMsg);
-          } else {
-            Alert.alert("Sync Error", errorMsg);
-          }
+          Alert.alert("Sync Error", errorMsg);
         }
       };
 
       if (Platform.OS === "web") {
-        alert("Step tracking is available in the NutriMorph mobile app.");
+        Alert.alert(
+          "Mobile only",
+          "Step tracking is available in the NutriMorph mobile app.",
+        );
       } else {
         Alert.alert(
           "Connect Fitness Provider",

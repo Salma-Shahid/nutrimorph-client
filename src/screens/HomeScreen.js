@@ -6,11 +6,11 @@ import {
   TouchableOpacity,
   ScrollView,
   RefreshControl,
-  Alert,
   Modal,
   TextInput,
   ActivityIndicator,
 } from "react-native";
+import { Alert } from "../components/AppDialog";
 import { Ionicons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useFocusEffect } from "@react-navigation/native";

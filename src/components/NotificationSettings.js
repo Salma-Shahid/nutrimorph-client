@@ -1,5 +1,11 @@
 import React, { useState } from "react";
-import { View, Text, Switch, StyleSheet, Alert } from "react-native";
+import {
+  View,
+  Text,
+  Switch,
+  StyleSheet,
+} from "react-native";
+import { Alert } from "./AppDialog";
 import * as Notifications from "expo-notifications";
 import * as Device from "expo-device";
 import { Ionicons } from "@expo/vector-icons";

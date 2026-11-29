@@ -8,7 +8,6 @@ import {
   ScrollView,
   RefreshControl,
   ActivityIndicator,
-  Alert,
   Image,
   Switch,
   Linking,
@@ -16,6 +15,7 @@ import {
   KeyboardAvoidingView,
   Platform,
 } from "react-native";
+import { Alert, DIALOG_COLORS, dialogStyles } from "../components/AppDialog";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import * as ImagePicker from "expo-image-picker";
@@ -574,18 +574,12 @@ export default function ProfileScreen({ navigation }) {
       >
         <KeyboardAvoidingView
           behavior={Platform.OS === "ios" ? "padding" : undefined}
-          style={styles.modalOverlay}
+          style={dialogStyles.overlay}
         >
-          <View
-            style={[
-              styles.modalCard,
-              { backgroundColor: colors.cardBg, borderColor: "#EF4444" },
-            ]}
-          >
-            <Text style={[styles.modalTitle, { color: colors.text }]}>
-              Confirm account deletion
-            </Text>
-            <Text style={[styles.modalBody, { color: colors.textSecondary }]}>
+          <View style={dialogStyles.card}>
+            <View style={dialogStyles.accentBar} />
+            <Text style={dialogStyles.title}>Confirm account deletion</Text>
+            <Text style={[dialogStyles.message, { marginBottom: 14 }]}>
               Enter the password for {user?.email || "your account"}. You can
               restore the account by signing in within 30 days.
             </Text>
@@ -596,44 +590,47 @@ export default function ProfileScreen({ navigation }) {
                 if (deleteError) setDeleteError("");
               }}
               placeholder="Password"
-              placeholderTextColor={colors.textSecondary}
+              placeholderTextColor={DIALOG_COLORS.muted}
               secureTextEntry
               autoCapitalize="none"
               autoCorrect={false}
               editable={!deleting}
               onSubmitEditing={handleConfirmDelete}
               style={[
-                styles.modalInput,
-                {
-                  color: colors.text,
-                  borderColor: deleteError ? "#EF4444" : colors.border,
-                  backgroundColor: colors.inputBg,
-                },
+                dialogStyles.input,
+                deleteError ? { borderColor: DIALOG_COLORS.danger } : null,
               ]}
             />
             {deleteError ? (
               <Text style={styles.modalError}>{deleteError}</Text>
             ) : null}
             <TouchableOpacity
-              style={[styles.modalDanger, { opacity: deleting ? 0.6 : 1 }]}
+              style={[dialogStyles.button, dialogStyles.buttonPrimary, { marginTop: 18 }]}
+              onPress={closeDeleteConfirm}
+              disabled={deleting}
+              accessibilityRole="button"
+            >
+              <Text style={[dialogStyles.buttonText, { color: DIALOG_COLORS.onAccent }]}>
+                Keep my account
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[
+                dialogStyles.button,
+                dialogStyles.buttonDanger,
+                { marginTop: 10, opacity: deleting ? 0.6 : 1 },
+              ]}
               onPress={handleConfirmDelete}
               disabled={deleting}
               accessibilityRole="button"
             >
               {deleting ? (
-                <ActivityIndicator color="#FFFFFF" />
+                <ActivityIndicator color={DIALOG_COLORS.danger} />
               ) : (
-                <Text style={styles.modalDangerText}>Deactivate account</Text>
+                <Text style={[dialogStyles.buttonText, { color: DIALOG_COLORS.danger }]}>
+                  Deactivate account
+                </Text>
               )}
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={styles.modalCancel}
-              onPress={closeDeleteConfirm}
-              disabled={deleting}
-            >
-              <Text style={{ color: colors.textSecondary, fontWeight: "600" }}>
-                Keep my account
-              </Text>
             </TouchableOpacity>
           </View>
         </KeyboardAvoidingView>
@@ -643,33 +640,7 @@ export default function ProfileScreen({ navigation }) {
 }
 
 const styles = StyleSheet.create({
-  modalOverlay: {
-    flex: 1,
-    justifyContent: "center",
-    padding: 24,
-    backgroundColor: "rgba(0,0,0,0.72)",
-  },
-  modalCard: { borderWidth: 1, borderRadius: 18, padding: 20 },
-  modalTitle: { fontSize: 18, fontWeight: "800", marginBottom: 8 },
-  modalBody: { fontSize: 14, lineHeight: 20, marginBottom: 14 },
-  modalInput: {
-    borderWidth: 1,
-    borderRadius: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    fontSize: 15,
-  },
-  modalError: { color: "#EF4444", fontSize: 13, marginTop: 8 },
-  modalDanger: {
-    marginTop: 16,
-    minHeight: 46,
-    borderRadius: 12,
-    backgroundColor: "#DC2626",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  modalDangerText: { color: "#FFFFFF", fontWeight: "800" },
-  modalCancel: { alignItems: "center", padding: 12, marginTop: 4 },
+  modalError: { color: "#F87171", fontSize: 13, marginTop: 8 },
   dietRow: {
     flexDirection: "row",
     flexWrap: "wrap",
