@@ -124,7 +124,7 @@ export default function SubscriptionScreen({ navigation }) {
         // silently leaving the old plan on screen.
         if (!quiet && mounted.current) {
           setNotice(
-            "The store confirmed your purchase, but your account hasn't updated yet. Pull down on this screen in a minute or tap \"Restore purchases\".",
+            "Google Play confirmed your purchase, but your account hasn't updated yet. Pull down on this screen in a minute or tap \"Restore purchases\".",
           );
         }
         return false;
@@ -300,8 +300,8 @@ export default function SubscriptionScreen({ navigation }) {
     if (!selectedPackage || busy) return;
     if (ownedElsewhere) {
       Alert.alert(
-        "Change your plan in the store",
-        "Your Pro subscription was bought with a different store account or device. Sign in with that account, or manage it from the store, to change plans. This avoids being billed twice.",
+        "Change your plan in Google Play",
+        "Your Pro subscription was bought with a different Google account or device. Sign in to Google Play with that account, or manage it from Google Play, to change plans. This avoids being billed twice.",
       );
       return;
     }
@@ -315,9 +315,9 @@ export default function SubscriptionScreen({ navigation }) {
         `Switch to ${next.title}?`,
         `${currentInfo.title} (${currentInfo.price} ${currentInfo.period}) → ${next.title} (${next.price} ${next.period}).\n\n` +
           (isUpgrade
-            ? "The change starts right away. The store credits the unused time on your current plan."
+            ? "The change starts right away. Google Play credits the unused time on your current plan."
             : "The change starts at your next renewal. You keep your current plan until then.") +
-          `\n\nBilled by ${Platform.OS === "ios" ? "the App Store" : "Google Play"}.`,
+          "\n\nBilled by Google Play.",
         [
           { text: "Cancel", style: "cancel" },
           { text: "Switch plan", onPress: runSwitch },
@@ -335,8 +335,8 @@ export default function SubscriptionScreen({ navigation }) {
     const opened = await openManageSubscriptions(activePlan);
     if (!opened) {
       Alert.alert(
-        "Couldn't open the store",
-        `Open ${Platform.OS === "ios" ? "Settings → Apple ID → Subscriptions" : "Google Play → Payments & subscriptions"} to manage your plan.`,
+        "Couldn't open Google Play",
+        "Open Google Play → Payments & subscriptions → Subscriptions to manage your plan.",
       );
     }
   };
@@ -360,7 +360,7 @@ export default function SubscriptionScreen({ navigation }) {
       setBusy("");
       Alert.alert(
         "Nothing to restore",
-        "No active NutriMorph Pro subscription was found for this store account.",
+        "No active NutriMorph Pro subscription was found for this Google Play account.",
       );
       return;
     }
@@ -511,7 +511,7 @@ export default function SubscriptionScreen({ navigation }) {
         {isPro && !billedInStore ? (
           <NeonCard accent="sky">
             <Text style={[styles.noticeTitle, { color: colors.text }]}>
-              Your Pro access isn't billed through the app store
+              Your Pro access isn't billed through Google Play
             </Text>
             <Text style={[styles.muted, { color: colors.textSecondary }]}>
               {user?.billingProvider === "admin"
@@ -528,18 +528,18 @@ export default function SubscriptionScreen({ navigation }) {
                   {activePlan.expiresAt
                     ? ` after ${new Date(activePlan.expiresAt).toLocaleDateString()}`
                     : ""}
-                  . Resubscribe from the store to keep Pro.
+                  . Resubscribe in Google Play to keep Pro.
                 </Text>
               </NeonCard>
             ) : null}
             {ownedElsewhere ? (
               <NeonCard accent="amber">
                 <Text style={[styles.noticeTitle, { color: colors.text }]}>
-                  Subscription on another store account
+                  Subscription on another Google account
                 </Text>
                 <Text style={[styles.muted, { color: colors.textSecondary }]}>
                   Your Pro plan was bought with a different{" "}
-                  {Platform.OS === "ios" ? "Apple ID" : "Google account"} or device. Sign in
+                  Google account or device. Sign in
                   to that account to change plans, or tap "Restore purchases" if it's this one.
                 </Text>
               </NeonCard>
@@ -551,7 +551,7 @@ export default function SubscriptionScreen({ navigation }) {
             ) : null}
             {isPro && activePlan && !currentPackage && sdkReady ? (
               <Text style={[styles.muted, { color: colors.textSecondary }]}>
-                Your current plan isn't offered in the app anymore. Use the store to change it.
+                Your current plan isn't offered in the app anymore. Use Google Play to change it.
               </Text>
             ) : null}
             {showPlans ? renderPackages() : null}
@@ -602,7 +602,7 @@ export default function SubscriptionScreen({ navigation }) {
                 accessibilityRole="button"
               >
                 <Text style={{ color: colors.primary, fontWeight: "700" }}>
-                  Manage or cancel in {Platform.OS === "ios" ? "App Store" : "Google Play"}
+                  Manage or cancel in Google Play
                 </Text>
               </TouchableOpacity>
             ) : null}
@@ -644,9 +644,9 @@ export default function SubscriptionScreen({ navigation }) {
 
         {useRevenueCat && !isPro && (
           <Text style={[styles.legal, { color: colors.textSecondary }]}>
-            Payment is charged to your {Platform.OS === "ios" ? "Apple ID" : "Google Play"} account.
+            Payment is charged to your Google Play account.
             Subscriptions renew automatically unless cancelled at least 24 hours before the
-            end of the period. Manage or cancel anytime in your store account settings.
+            end of the period. Manage or cancel anytime in Google Play → Payments & subscriptions.
           </Text>
         )}
       </ScrollView>

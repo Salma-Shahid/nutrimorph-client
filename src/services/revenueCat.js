@@ -58,9 +58,9 @@ const friendlyError = (error, fallback) => {
         ? "RevenueCat couldn't fetch store products. Check the products/offering in RevenueCat, and install from a Play testing track (sideloaded builds can't reach Play billing)."
         : "Plans aren't available on this device yet. Make sure the app was installed from Google Play, then try again.";
     case codes.NETWORK_ERROR:
-      return "No connection to the store. Check your internet and try again.";
+      return "No connection to Google Play. Check your internet and try again.";
     case codes.STORE_PROBLEM_ERROR:
-      return "The store is having a problem right now. Please try again in a moment.";
+      return "Google Play is having a problem right now. Please try again in a moment.";
     case codes.PURCHASE_NOT_ALLOWED_ERROR:
       return "Purchases aren't allowed on this device or account.";
     case codes.PRODUCT_NOT_AVAILABLE_FOR_PURCHASE_ERROR:
@@ -68,7 +68,7 @@ const friendlyError = (error, fallback) => {
     case codes.PRODUCT_ALREADY_PURCHASED_ERROR:
       return "You already own this subscription. Tap \"Restore purchases\" to activate it.";
     case codes.PAYMENT_PENDING_ERROR:
-      return "Your payment is pending. Pro will activate as soon as the store confirms it.";
+      return "Your payment is pending. Pro will activate as soon as Google Play confirms it.";
     default:
       return error?.message || fallback;
   }
@@ -81,13 +81,13 @@ export const getRevenueCatError = () => lastError;
 
 export const getUnavailableReason = () => {
   if (Platform.OS === "web") {
-    return "In-app subscriptions are available in the NutriMorph Android and iOS apps.";
+    return "Subscriptions are available in the NutriMorph Android app on Google Play.";
   }
   if (!Purchases) {
     return "This app build does not include in-app purchases yet. Update to the latest version.";
   }
   if (isExpoGo() && !API_KEY) {
-    return "Expo Go can't open Google Play or App Store billing. Use a development build, or set EXPO_PUBLIC_REVENUECAT_TEST_STORE_API_KEY (test_...) to try purchases with RevenueCat's Test Store.";
+    return "Expo Go can't open Google Play billing. Use a development build, or set EXPO_PUBLIC_REVENUECAT_TEST_STORE_API_KEY (test_...) to try purchases with RevenueCat's Test Store.";
   }
   if (!API_KEY) {
     return "In-app subscriptions are not configured for this build yet.";
