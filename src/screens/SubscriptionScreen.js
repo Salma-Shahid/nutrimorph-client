@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
-  Linking,
   Platform,
   ScrollView,
   StyleSheet,
@@ -20,7 +19,10 @@ import NeonCard from "../components/NeonCard";
 import LottieFeedback from "../components/LottieFeedback";
 import {
   addRevenueCatListener,
+  changeRevenueCatPlan,
   describePackage,
+  findCurrentPackage,
+  getActivePlan,
   getCurrentPackages,
   getIneligibleTrialProductIds,
   getRevenueCatError,
@@ -29,7 +31,9 @@ import {
   identifyRevenueCatUser,
   isExpoGo,
   isRevenueCatAvailable,
+  openManageSubscriptions,
   purchaseRevenueCatPackage,
+  readActivePlan,
   restoreRevenueCatPurchases,
 } from "../services/revenueCat";
 
@@ -59,6 +63,10 @@ export default function SubscriptionScreen({ navigation }) {
   const [busy, setBusy] = useState(""); // "" | purchase | restore | verify
   const [notice, setNotice] = useState("");
   const [celebrate, setCelebrate] = useState(false);
+  // Active plan on this device's store account (from RevenueCat CustomerInfo).
+  const [activePlan, setActivePlan] = useState(null);
+  const [activePlanLoaded, setActivePlanLoaded] = useState(false);
+  const activePlanKeyRef = useRef(null);
   const mounted = useRef(true);
 
   useEffect(() => {
@@ -108,8 +116,16 @@ export default function SubscriptionScreen({ navigation }) {
                 error?.response?.data?.message ||
                   "Purchase received. We'll finish activating Pro as soon as you're back online.",
               );
+              return false;
             }
           }
+        }
+        // Server answered but never confirmed Pro: say so instead of
+        // silently leaving the old plan on screen.
+        if (!quiet && mounted.current) {
+          setNotice(
+            "The store confirmed your purchase, but your account hasn't updated yet. Pull down on this screen in a minute or tap \"Restore purchases\".",
+          );
         }
         return false;
       } finally {
@@ -137,22 +153,41 @@ export default function SubscriptionScreen({ navigation }) {
       if (!(await identifyRevenueCatUser(userId))) {
         throw new Error(getRevenueCatError() || "In-app purchases could not be started.");
       }
-      const { packages: list } = await getCurrentPackages();
+      const [{ packages: list }, plan] = await Promise.all([
+        getCurrentPackages(),
+        getActivePlan(),
+      ]);
       const ineligible = await getIneligibleTrialProductIds(list);
       if (!mounted.current) return;
       setTrialIneligible(ineligible);
       setPackages(list);
-      setSelectedId((current) =>
-        list.some((p) => p.identifier === current)
-          ? current
-          : (list.find((p) => p.packageType === "ANNUAL") || list[0])?.identifier || null,
+      setActivePlan(plan);
+      activePlanKeyRef.current = plan?.key || null;
+      setActivePlanLoaded(true);
+      const current = findCurrentPackage(
+        list,
+        plan,
+        useAuthStore.getState().user?.revenueCatProductId,
       );
+      setSelectedId((selected) => {
+        if (list.some((p) => p.identifier === selected) && selected !== current?.identifier) {
+          return selected;
+        }
+        // Subscribers start on another plan (the one they'd switch to);
+        // new users start on yearly.
+        const others = current ? list.filter((p) => p !== current) : list;
+        return (
+          (others.find((p) => p.packageType === "ANNUAL") || others[0] || current)
+            ?.identifier || null
+        );
+      });
       setOfferingsState(list.length ? "ready" : "empty");
     } catch (error) {
       if (__DEV__) console.warn("RevenueCat offerings failed:", error?.message);
       if (!mounted.current) return;
       setPackages([]);
       setSelectedId(null);
+      setActivePlanLoaded(false);
       setOfferingsError(error?.message || "");
       setOfferingsState("error");
     }
@@ -172,7 +207,17 @@ export default function SubscriptionScreen({ navigation }) {
   useEffect(() => {
     if (!useRevenueCat || !sdkReady) return undefined;
     return addRevenueCatListener((customerInfo) => {
-      if (hasProEntitlement(customerInfo) !== isActiveProUser(useAuthStore.getState().user)) {
+      if (!mounted.current) return;
+      const plan = readActivePlan(customerInfo);
+      const planChanged = (plan?.key || null) !== activePlanKeyRef.current;
+      activePlanKeyRef.current = plan?.key || null;
+      setActivePlan(plan);
+      // Pro gained/lost, or the plan itself changed (e.g. a deferred
+      // downgrade took effect): pull the verified state from the server.
+      if (
+        planChanged ||
+        hasProEntitlement(customerInfo) !== isActiveProUser(useAuthStore.getState().user)
+      ) {
         syncWithServer({ quiet: true });
       }
     });
@@ -189,11 +234,23 @@ export default function SubscriptionScreen({ navigation }) {
     });
   const selectedInfo = selectedPackage ? packageInfo(selectedPackage) : null;
 
-  const handlePurchase = async () => {
-    if (!selectedPackage || busy) return;
-    setNotice("");
-    setBusy("purchase");
-    const result = await purchaseRevenueCatPackage(selectedPackage);
+  // Plan switching applies only to Pro billed through this store account.
+  const billedInStore = isPro && user?.billingProvider === "revenuecat";
+  const currentPackage = billedInStore
+    ? findCurrentPackage(packages, activePlan, user?.revenueCatProductId)
+    : null;
+  const currentInfo = currentPackage ? packageInfo(currentPackage) : null;
+  // Pro is active on the account but not on this device's store account
+  // (bought on another phone / Google account): a purchase here would bill a
+  // second subscription, so switching is blocked.
+  const ownedElsewhere = billedInStore && activePlanLoaded && !activePlan;
+  const canSwitch = billedInStore && Boolean(activePlan) && Boolean(currentPackage);
+  // Plans are listed for new buyers, and for subscribers who can switch.
+  const showPlans = !isPro || canSwitch || !activePlanLoaded;
+  const isSelectedCurrent =
+    Boolean(currentPackage) && currentPackage.identifier === selectedId;
+
+  const finishPurchase = async (result, { switching = false } = {}) => {
     if (!mounted.current) return;
     if (result.cancelled) {
       setBusy("");
@@ -201,12 +258,87 @@ export default function SubscriptionScreen({ navigation }) {
     }
     if (!result.success) {
       setBusy("");
-      Alert.alert("Purchase not completed", result.message);
+      Alert.alert(
+        switching ? "Plan not changed" : "Purchase not completed",
+        result.message,
+      );
       return;
+    }
+    if (result.customerInfo) {
+      const plan = readActivePlan(result.customerInfo);
+      activePlanKeyRef.current = plan?.key || null;
+      setActivePlan(plan);
     }
     setBusy("verify");
     const activated = await syncWithServer();
-    if (activated && mounted.current) setCelebrate(true);
+    if (!mounted.current) return;
+    if (switching) {
+      const info = packageInfo(selectedPackage);
+      if (result.deferred) {
+        const until = result.plan?.expiresAt
+          ? new Date(result.plan.expiresAt).toLocaleDateString()
+          : null;
+        setNotice(
+          `You'll move to the ${info.title} plan${until ? ` on ${until}` : " at your next renewal"}. Pro stays active until then.`,
+        );
+      } else if (activated) {
+        setNotice(`You're now on the ${info.title} plan.`);
+      }
+    } else if (activated) {
+      setCelebrate(true);
+    }
+  };
+
+  const runSwitch = async () => {
+    setNotice("");
+    setBusy("purchase");
+    const result = await changeRevenueCatPlan(selectedPackage, activePlan, currentPackage);
+    await finishPurchase(result, { switching: true });
+  };
+
+  const handlePurchase = async () => {
+    if (!selectedPackage || busy) return;
+    if (ownedElsewhere) {
+      Alert.alert(
+        "Change your plan in the store",
+        "Your Pro subscription was bought with a different store account or device. Sign in with that account, or manage it from the store, to change plans. This avoids being billed twice.",
+      );
+      return;
+    }
+    if (canSwitch) {
+      if (isSelectedCurrent) return;
+      const next = packageInfo(selectedPackage);
+      const isUpgrade =
+        (Number(selectedPackage.product?.price) || 0) >=
+        (Number(currentPackage.product?.price) || 0);
+      Alert.alert(
+        `Switch to ${next.title}?`,
+        `${currentInfo.title} (${currentInfo.price} ${currentInfo.period}) → ${next.title} (${next.price} ${next.period}).\n\n` +
+          (isUpgrade
+            ? "The change starts right away. The store credits the unused time on your current plan."
+            : "The change starts at your next renewal. You keep your current plan until then.") +
+          `\n\nBilled by ${Platform.OS === "ios" ? "the App Store" : "Google Play"}.`,
+        [
+          { text: "Cancel", style: "cancel" },
+          { text: "Switch plan", onPress: runSwitch },
+        ],
+      );
+      return;
+    }
+    setNotice("");
+    setBusy("purchase");
+    const result = await purchaseRevenueCatPackage(selectedPackage);
+    await finishPurchase(result);
+  };
+
+  const handleManage = async () => {
+    const opened = await openManageSubscriptions(activePlan);
+    if (!opened) {
+      Alert.alert(
+        "Couldn't open the store",
+        `Open ${Platform.OS === "ios" ? "Settings → Apple ID → Subscriptions" : "Google Play → Payments & subscriptions"} to manage your plan.`,
+      );
+    }
   };
 
   const handleRestore = async () => {
@@ -220,6 +352,10 @@ export default function SubscriptionScreen({ navigation }) {
       Alert.alert("Restore failed", result.message);
       return;
     }
+    const restoredPlan = readActivePlan(result.customerInfo);
+    activePlanKeyRef.current = restoredPlan?.key || null;
+    setActivePlan(restoredPlan);
+    setActivePlanLoaded(true);
     if (!result.active) {
       setBusy("");
       Alert.alert(
@@ -232,11 +368,6 @@ export default function SubscriptionScreen({ navigation }) {
     const activated = await syncWithServer();
     if (activated && mounted.current) setCelebrate(true);
   };
-
-  const manageUrl =
-    Platform.OS === "ios"
-      ? "https://apps.apple.com/account/subscriptions"
-      : "https://play.google.com/store/account/subscriptions";
 
   const renderPackages = () => {
     if (offeringsState === "loading") {
@@ -271,6 +402,7 @@ export default function SubscriptionScreen({ navigation }) {
     return packages.map((aPackage) => {
       const info = packageInfo(aPackage);
       const selected = aPackage.identifier === selectedId;
+      const isCurrent = currentPackage?.identifier === aPackage.identifier;
       return (
         <NeonCard
           key={aPackage.identifier}
@@ -286,10 +418,19 @@ export default function SubscriptionScreen({ navigation }) {
             color={selected ? colors.primary : colors.textSecondary}
           />
           <View style={styles.packageText}>
-            <Text style={[styles.packageTitle, { color: colors.text }]} numberOfLines={1}>
-              {info.title}
-            </Text>
-            {info.hasTrial ? (
+            <View style={styles.packageTitleRow}>
+              <Text style={[styles.packageTitle, { color: colors.text }]} numberOfLines={1}>
+                {info.title}
+              </Text>
+              {isCurrent ? (
+                <View style={[styles.currentTag, { borderColor: colors.primary }]}>
+                  <Text style={[styles.currentTagText, { color: colors.primary }]}>
+                    Current plan
+                  </Text>
+                </View>
+              ) : null}
+            </View>
+            {isPro ? null : info.hasTrial ? (
               <Text style={[styles.trialTag, { color: colors.primary }]}>
                 {info.trialLabel}, then {info.price} {info.period}
               </Text>
@@ -327,6 +468,7 @@ export default function SubscriptionScreen({ navigation }) {
           <View style={[styles.planPill, { borderColor: colors.primary }]}>
             <Text style={{ color: colors.primary, fontWeight: "800", fontSize: 12 }}>
               Current plan: {getPlanLabel(user)}
+              {currentInfo ? ` · ${currentInfo.title}` : ""}
             </Text>
           </View>
         </View>
@@ -366,55 +508,112 @@ export default function SubscriptionScreen({ navigation }) {
           </NeonCard>
         ) : null}
 
-        {isPro ? (
-          user?.billingProvider === "revenuecat" ? (
-            <TouchableOpacity
-              style={[styles.secondaryBtn, { borderColor: colors.primary }]}
-              onPress={() => Linking.openURL(manageUrl)}
-            >
-              <Text style={{ color: colors.primary, fontWeight: "700" }}>
-                Manage subscription
-              </Text>
-            </TouchableOpacity>
-          ) : null
+        {isPro && !billedInStore ? (
+          <NeonCard accent="sky">
+            <Text style={[styles.noticeTitle, { color: colors.text }]}>
+              Your Pro access isn't billed through the app store
+            </Text>
+            <Text style={[styles.muted, { color: colors.textSecondary }]}>
+              {user?.billingProvider === "admin"
+                ? "It was granted by NutriMorph support, so there's no plan to change."
+                : "It's billed on the NutriMorph website. Change or cancel it from your account there."}
+            </Text>
+          </NeonCard>
         ) : useRevenueCat ? (
           <>
-            {renderPackages()}
-            <TouchableOpacity
-              style={[
-                styles.proButton,
-                {
-                  backgroundColor: colors.primary,
-                  opacity: !selectedPackage || busy ? 0.6 : 1,
-                },
-              ]}
-              onPress={handlePurchase}
-              disabled={!selectedPackage || Boolean(busy)}
-              accessibilityRole="button"
-            >
-              {busy === "purchase" || busy === "verify" ? (
-                <View style={styles.centerRow}>
-                  <ActivityIndicator color="#FFF" />
-                  <Text style={styles.proButtonText}>
-                    {busy === "verify" ? "Activating Pro…" : "Processing…"}
-                  </Text>
-                </View>
-              ) : (
-                <Text style={styles.proButtonText}>
-                  {selectedInfo?.hasTrial
-                    ? selectedInfo.trialDays
-                      ? `Start ${selectedInfo.trialDays}-day free trial`
-                      : "Start free trial"
-                    : "Continue"}
+            {isPro && activePlan && !activePlan.willRenew ? (
+              <NeonCard accent="amber">
+                <Text style={[styles.muted, { color: colors.text }]}>
+                  Your subscription is cancelled and won't renew
+                  {activePlan.expiresAt
+                    ? ` after ${new Date(activePlan.expiresAt).toLocaleDateString()}`
+                    : ""}
+                  . Resubscribe from the store to keep Pro.
                 </Text>
-              )}
-            </TouchableOpacity>
+              </NeonCard>
+            ) : null}
+            {ownedElsewhere ? (
+              <NeonCard accent="amber">
+                <Text style={[styles.noticeTitle, { color: colors.text }]}>
+                  Subscription on another store account
+                </Text>
+                <Text style={[styles.muted, { color: colors.textSecondary }]}>
+                  Your Pro plan was bought with a different{" "}
+                  {Platform.OS === "ios" ? "Apple ID" : "Google account"} or device. Sign in
+                  to that account to change plans, or tap "Restore purchases" if it's this one.
+                </Text>
+              </NeonCard>
+            ) : null}
+            {isPro && canSwitch ? (
+              <Text style={[styles.sectionLabel, { color: colors.textSecondary }]}>
+                Change plan
+              </Text>
+            ) : null}
+            {isPro && activePlan && !currentPackage && sdkReady ? (
+              <Text style={[styles.muted, { color: colors.textSecondary }]}>
+                Your current plan isn't offered in the app anymore. Use the store to change it.
+              </Text>
+            ) : null}
+            {showPlans ? renderPackages() : null}
+            {showPlans && !ownedElsewhere && offeringsState === "ready" ? (
+              <TouchableOpacity
+                style={[
+                  styles.proButton,
+                  {
+                    backgroundColor: colors.primary,
+                    opacity: !selectedPackage || busy || isSelectedCurrent ? 0.6 : 1,
+                  },
+                ]}
+                onPress={handlePurchase}
+                disabled={!selectedPackage || Boolean(busy) || isSelectedCurrent}
+                accessibilityRole="button"
+              >
+                {busy === "purchase" || busy === "verify" ? (
+                  <View style={styles.centerRow}>
+                    <ActivityIndicator color="#FFF" />
+                    <Text style={styles.proButtonText}>
+                      {busy === "verify"
+                        ? isPro
+                          ? "Updating your plan…"
+                          : "Activating Pro…"
+                        : "Processing…"}
+                    </Text>
+                  </View>
+                ) : (
+                  <Text style={styles.proButtonText}>
+                    {isPro
+                      ? isSelectedCurrent
+                        ? "This is your current plan"
+                        : `Switch to ${selectedInfo?.title || "this plan"}`
+                      : selectedInfo?.hasTrial
+                        ? selectedInfo.trialDays
+                          ? `Start ${selectedInfo.trialDays}-day free trial`
+                          : "Start free trial"
+                        : "Continue"}
+                  </Text>
+                )}
+              </TouchableOpacity>
+            ) : null}
+            {billedInStore ? (
+              <TouchableOpacity
+                style={[styles.secondaryBtn, { borderColor: colors.primary, marginTop: 10 }]}
+                onPress={handleManage}
+                disabled={Boolean(busy)}
+                accessibilityRole="button"
+              >
+                <Text style={{ color: colors.primary, fontWeight: "700" }}>
+                  Manage or cancel in {Platform.OS === "ios" ? "App Store" : "Google Play"}
+                </Text>
+              </TouchableOpacity>
+            ) : null}
           </>
         ) : (
           <NeonCard accent="sky">
             <Text style={[styles.noticeTitle, { color: colors.text }]}>
               {Platform.OS === "web"
-                ? "Subscribe in the NutriMorph app"
+                ? isPro
+                  ? "Manage your plan in the NutriMorph app"
+                  : "Subscribe in the NutriMorph app"
                 : isExpoGo()
                   ? "Store billing isn't available in Expo Go"
                   : "Subscriptions aren't available in this build"}
@@ -488,7 +687,18 @@ const styles = StyleSheet.create({
   benefitText: { fontSize: 14, flex: 1, minWidth: 0 },
   packageCard: { flexDirection: "row", alignItems: "center", gap: 12 },
   packageText: { flex: 1, minWidth: 0 },
-  packageTitle: { fontSize: 15, fontWeight: "700" },
+  packageTitle: { fontSize: 15, fontWeight: "700", flexShrink: 1 },
+  packageTitleRow: { flexDirection: "row", alignItems: "center", gap: 8, minWidth: 0 },
+  currentTag: { borderWidth: 1, borderRadius: 999, paddingHorizontal: 8, paddingVertical: 1 },
+  currentTagText: { fontSize: 10, fontWeight: "800" },
+  sectionLabel: {
+    fontSize: 12,
+    fontWeight: "700",
+    textTransform: "uppercase",
+    letterSpacing: 0.6,
+    marginTop: 4,
+    marginBottom: 6,
+  },
   packagePrice: { fontSize: 16, fontWeight: "800", flexShrink: 0 },
   packagePeriod: { fontSize: 12, fontWeight: "500" },
   trialTag: { fontSize: 12, fontWeight: "600", marginTop: 2 },

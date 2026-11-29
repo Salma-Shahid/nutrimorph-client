@@ -1,4 +1,4 @@
-import { NativeModules, Platform } from "react-native";
+import { Linking, NativeModules, Platform } from "react-native";
 
 // RevenueCat is the primary subscription provider in the mobile app.
 //
@@ -179,6 +179,132 @@ export const purchaseRevenueCatPackage = async (aPackage) => {
       success: false,
       message: friendlyError(error, "The purchase could not be completed."),
     };
+  }
+};
+
+// --- Plan switching (upgrade / downgrade / monthly ↔ yearly) ---------------
+
+// Android product IDs are "subscriptionId:basePlanId"; iOS has no base plan.
+const subscriptionIdOf = (id) => String(id || "").split(":")[0];
+
+// The active Pro plan on THIS store account, read from CustomerInfo, or null.
+export const readActivePlan = (customerInfo) => {
+  const entitlement = customerInfo?.entitlements?.active?.[ENTITLEMENT_ID];
+  if (!entitlement) return null;
+  const productId = entitlement.productIdentifier || null;
+  const planId = entitlement.productPlanIdentifier || null;
+  return {
+    productId,
+    planId,
+    // Matches package.product.identifier on both platforms.
+    key: productId && planId && !productId.includes(":") ? `${productId}:${planId}` : productId,
+    expiresAt: entitlement.expirationDate || null,
+    willRenew: entitlement.willRenew !== false,
+    store: entitlement.store || null,
+    managementURL: customerInfo?.managementURL || null,
+  };
+};
+
+// Throws on failure (instead of returning null) so a network error is never
+// mistaken for "no subscription on this store account".
+export const getActivePlan = async () => {
+  if (!isRevenueCatAvailable() || !configurePromise) return null;
+  await configurePromise;
+  try {
+    const customerInfo = await withTimeout(
+      Purchases.getCustomerInfo(),
+      "Loading your subscription timed out. Check your connection and try again.",
+    );
+    return readActivePlan(customerInfo);
+  } catch (error) {
+    throw new Error(friendlyError(error, "Your subscription couldn't be loaded."));
+  }
+};
+
+// The package that is the user's current plan, or null. Store data (exact
+// product + base plan) wins; the server's product ID is a fallback and is
+// only trusted when it identifies exactly one package.
+export const findCurrentPackage = (packages = [], activePlan, serverProductId) => {
+  const idOf = (p) => p?.product?.identifier || "";
+  if (activePlan?.productId) {
+    const exact = packages.find(
+      (p) => idOf(p) === activePlan.key || idOf(p) === activePlan.productId,
+    );
+    if (exact) return exact;
+  }
+  const fallback = activePlan?.productId || serverProductId;
+  if (!fallback) return null;
+  const matches = packages.filter(
+    (p) => idOf(p) === fallback || subscriptionIdOf(idOf(p)) === subscriptionIdOf(fallback),
+  );
+  return matches.length === 1 ? matches[0] : null;
+};
+
+// Switch an active subscriber to another package.
+// - Android: Play needs the old subscription ID, otherwise it either refuses
+//   ("already owned") or bills a second, parallel subscription. Upgrades (higher
+//   price) apply now with time proration; downgrades apply at renewal.
+// - iOS: StoreKit handles changes inside the subscription group itself
+//   (upgrades now, downgrades/crossgrades at the next renewal).
+export const changeRevenueCatPlan = async (aPackage, activePlan, currentPackage) => {
+  if (!activePlan?.productId) return purchaseRevenueCatPackage(aPackage);
+  const newPrice = Number(aPackage?.product?.price) || 0;
+  const oldPrice = Number(currentPackage?.product?.price) || 0;
+  const isUpgrade = !currentPackage || newPrice >= oldPrice;
+  const modes = Purchases?.STORE_REPLACEMENT_MODE || {};
+  const changeInfo =
+    Platform.OS === "android"
+      ? {
+          oldProductIdentifier: subscriptionIdOf(activePlan.productId),
+          replacementMode: isUpgrade
+            ? modes.WITH_TIME_PRORATION || "WITH_TIME_PRORATION"
+            : modes.DEFERRED || "DEFERRED",
+        }
+      : null;
+  try {
+    const { customerInfo } = await Purchases.purchasePackage(aPackage, null, changeInfo);
+    const plan = readActivePlan(customerInfo);
+    const switchedNow =
+      plan?.key === aPackage.product.identifier ||
+      plan?.productId === aPackage.product.identifier;
+    return {
+      success: true,
+      customerInfo,
+      active: hasProEntitlement(customerInfo),
+      // Store accepted the change but it starts at the next renewal.
+      deferred: !switchedNow,
+      plan,
+    };
+  } catch (error) {
+    if (isCancelled(error)) return { success: false, cancelled: true };
+    return {
+      success: false,
+      message: friendlyError(error, "Your plan couldn't be changed. Please try again."),
+    };
+  }
+};
+
+// Opens the store's own subscription management (cancel, change, billing).
+export const openManageSubscriptions = async (activePlan) => {
+  if (Platform.OS === "ios" && Purchases?.showManageSubscriptions) {
+    try {
+      await Purchases.showManageSubscriptions();
+      return true;
+    } catch {
+      // Fall through to the URL.
+    }
+  }
+  const sku = subscriptionIdOf(activePlan?.productId);
+  const url =
+    activePlan?.managementURL ||
+    (Platform.OS === "ios"
+      ? "https://apps.apple.com/account/subscriptions"
+      : `https://play.google.com/store/account/subscriptions${sku ? `?sku=${encodeURIComponent(sku)}` : ""}`);
+  try {
+    await Linking.openURL(url);
+    return true;
+  } catch {
+    return false;
   }
 };
 

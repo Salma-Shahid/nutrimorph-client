@@ -17,7 +17,6 @@ const CHART_POINTS = 14;
 const PAD = { top: 14, bottom: 12, left: 12, right: 58 };
 const MIN_CARD_HEIGHT = 248;
 const FACE_PADDING = 14;
-const CARD_BORDER = 1;
 
 const formatDate = (value) => {
   const date = new Date(value);
@@ -39,15 +38,9 @@ export default function WeightProgressCard({
   // Progress stats face is shown by default; tap to flip to the chart.
   const [flipped, setFlipped] = useState(true);
   const rotation = useRef(new Animated.Value(1)).current;
-  // Both faces are absolutely positioned, so the card is sized to the stats
-  // content (which grows with font scaling) instead of a fixed height.
-  const [statsHeight, setStatsHeight] = useState(0);
-  // + card border (top+bottom) and a small buffer so the last stats row and
-  // disclaimer never clip against the rounded bottom edge.
-  const cardHeight = Math.max(
-    MIN_CARD_HEIGHT,
-    statsHeight + FACE_PADDING * 2 + CARD_BORDER * 2 + 6,
-  );
+  // Layout: the stats face sits in normal flow and sizes the card to its full
+  // content (any font scale, any platform). The chart face is absolutely
+  // filled over it. No fixed or measured height, so nothing can clip.
 
   // Full account history, oldest → newest, with invalid rows dropped.
   const history = useMemo(() => {
@@ -258,7 +251,6 @@ export default function WeightProgressCard({
       style={({ pressed, hovered }) => [
         styles.card,
         {
-          height: cardHeight,
           backgroundColor: colors.cardBg,
           borderColor:
             pressed || hovered
@@ -428,15 +420,9 @@ export default function WeightProgressCard({
       </Animated.View>
 
       <Animated.View
-        style={[styles.face, backStyle]}
+        style={[styles.faceFlow, backStyle]}
         pointerEvents={flipped ? "auto" : "none"}
       >
-        <View
-          onLayout={(event) => {
-            const height = Math.ceil(event.nativeEvent.layout.height);
-            if (Math.abs(height - statsHeight) > 1) setStatsHeight(height);
-          }}
-        >
         <View style={styles.heading}>
           <View style={styles.headingText}>
             <Text style={[styles.title, { color: colors.text }]}>Progress stats</Text>
@@ -486,7 +472,6 @@ export default function WeightProgressCard({
             Day-to-day changes are normal; watch the weekly trend.
           </Text>
         )}
-        </View>
       </Animated.View>
     </Pressable>
   );
@@ -494,7 +479,8 @@ export default function WeightProgressCard({
 
 const styles = StyleSheet.create({
   card: {
-    // Height is set at render time from the measured stats content.
+    // Grows with the in-flow stats face; minHeight keeps room for the chart.
+    minHeight: MIN_CARD_HEIGHT,
     borderRadius: 16,
     borderWidth: 1,
     marginBottom: 12,
@@ -502,6 +488,11 @@ const styles = StyleSheet.create({
   },
   face: {
     ...StyleSheet.absoluteFillObject,
+    padding: FACE_PADDING,
+    backfaceVisibility: "hidden",
+  },
+  faceFlow: {
+    flexGrow: 1,
     padding: FACE_PADDING,
     backfaceVisibility: "hidden",
   },
@@ -600,7 +591,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 6,
     alignItems: "center",
   },
-  statValue: { fontSize: 13, fontWeight: "700" },
-  statLabel: { fontSize: 10, marginTop: 2 },
+  statValue: { fontSize: 13, lineHeight: 18, fontWeight: "700" },
+  statLabel: { fontSize: 10, lineHeight: 14, marginTop: 2 },
   disclaimer: { fontSize: 11, lineHeight: 16, marginTop: 10, textAlign: "center" },
 });
