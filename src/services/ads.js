@@ -1,8 +1,41 @@
 import Constants from "expo-constants";
-import { Platform } from "react-native";
+import { AppState, InteractionManager, Platform } from "react-native";
 import { isActiveProUser } from "../utils/subscription";
 
 let adsReady = false;
+// One interstitial at a time: a second request while one is loading or on
+// screen reuses the same promise instead of stacking full-screen ads.
+let interstitialInFlight = null;
+
+// Max time to wait for an interstitial to LOAD. Watching it is not limited.
+const INTERSTITIAL_LOAD_TIMEOUT_MS = 12000;
+// After the ad closes, let Android finish returning to the app's activity
+// before callers open any UI (modals created mid-transition can render as an
+// empty grey window that swallows the back button).
+const POST_AD_SETTLE_MS = 350;
+// If the SDK never reports CLOSED but the app is back in the foreground,
+// treat the ad as closed after this long.
+const MISSED_CLOSE_FALLBACK_MS = 1500;
+
+// Resolves once the app is in the foreground, interactions have finished and
+// a short settle delay has passed.
+const waitForAppToSettle = () =>
+  new Promise((resolve) => {
+    const settle = () => {
+      InteractionManager.runAfterInteractions(() => {
+        setTimeout(resolve, POST_AD_SETTLE_MS);
+      });
+    };
+    if (AppState.currentState === "active") {
+      settle();
+      return;
+    }
+    const subscription = AppState.addEventListener("change", (state) => {
+      if (state !== "active") return;
+      subscription.remove();
+      settle();
+    });
+  });
 
 export const initializeMobileAds = async () => {
   if (Platform.OS === "web" || Constants.appOwnership === "expo") return false;
@@ -38,6 +71,17 @@ const showInterstitialAfterAction = async (user) => {
     return false;
   }
 
+  if (interstitialInFlight) return interstitialInFlight;
+  interstitialInFlight = runInterstitial().finally(() => {
+    interstitialInFlight = null;
+  });
+  return interstitialInFlight;
+};
+
+// Loads and shows one interstitial. Resolves true if it was shown, false if
+// it could not load/show. It resolves only when no ad is on screen and the
+// app is back in the foreground, so callers can safely open UI afterwards.
+const runInterstitial = async () => {
   try {
     const { AdEventType, InterstitialAd, TestIds } = require(
       "react-native-google-mobile-ads",
@@ -45,37 +89,67 @@ const showInterstitialAfterAction = async (user) => {
     const ad = InterstitialAd.createForAdRequest(
       process.env.EXPO_PUBLIC_ADMOB_INTERSTITIAL_ID || TestIds.INTERSTITIAL,
       {
-      requestNonPersonalizedAdsOnly: true,
+        requestNonPersonalizedAdsOnly: true,
       },
     );
 
-    return await new Promise((resolve) => {
+    const shown = await new Promise((resolve) => {
       let completed = false;
+      let showRequested = false;
+      let opened = false;
+      let missedCloseTimer = null;
       const subscriptions = [];
-      const finish = (shown) => {
+      const finish = (result) => {
         if (completed) return;
         completed = true;
-        clearTimeout(timeout);
+        clearTimeout(loadTimeout);
+        clearTimeout(missedCloseTimer);
         subscriptions.forEach((subscription) => subscription.remove());
-        resolve(shown);
+        resolve(result);
       };
-      const timeout = setTimeout(() => finish(false), 12000);
+      // Only the load is time-limited; it is cancelled as soon as the ad
+      // loads, so a long video can never "time out" while it is on screen.
+      const loadTimeout = setTimeout(
+        () => finish(false),
+        INTERSTITIAL_LOAD_TIMEOUT_MS,
+      );
 
       subscriptions.push(
         ad.addAdEventListener(AdEventType.LOADED, () => {
+          clearTimeout(loadTimeout);
+          if (completed || showRequested) return;
+          showRequested = true;
           ad.show().catch((error) => {
-            console.error("Could not display the test interstitial ad:", error);
+            console.error("Could not display the interstitial ad:", error);
             finish(false);
           });
         }),
+        ad.addAdEventListener(AdEventType.OPENED, () => {
+          opened = true;
+        }),
         ad.addAdEventListener(AdEventType.CLOSED, () => finish(true)),
         ad.addAdEventListener(AdEventType.ERROR, (error) => {
-          console.error("Could not load the test interstitial ad:", error);
-          finish(false);
+          console.error("Interstitial ad error:", error);
+          finish(opened);
+        }),
+        // Safety net: if the SDK never reports CLOSED after the ad was shown,
+        // resolve once the app has been back in the foreground for a moment.
+        AppState.addEventListener("change", (state) => {
+          clearTimeout(missedCloseTimer);
+          if (state === "active" && opened) {
+            missedCloseTimer = setTimeout(
+              () => finish(true),
+              MISSED_CLOSE_FALLBACK_MS,
+            );
+          }
         }),
       );
       ad.load();
     });
+
+    // Let Android finish switching back from the ad's activity first.
+    if (shown) await waitForAppToSettle();
+    return shown;
   } catch (error) {
     console.error("Google Mobile Ads is unavailable in this build:", error);
     return false;

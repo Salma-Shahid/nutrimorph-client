@@ -5,15 +5,14 @@ import {
   TouchableOpacity,
   StyleSheet,
   Platform,
-  AppState,
 } from "react-native";
 import { Alert } from "./AppDialog";
-import axios from "axios";
 import { Ionicons } from "@expo/vector-icons";
 import {
   startBackgroundStepTracking,
   stopBackgroundStepTracking,
 } from "../services/stepTrackingTask";
+import { resetStepSensorBaseline } from "../services/stepSync";
 import { useAuthStore } from "../store/useAuthStore";
 import { getThemeColors } from "../theme/colors";
 
@@ -27,12 +26,6 @@ try {
   );
 }
 
-const BASE_URL =
-  process.env.EXPO_PUBLIC_API_URL || "https://api.nutrimorph.app";
-const STEP_SYNC_INTERVAL_MS = 5000;
-const MIN_VALID_STEP_DELTA = 3;
-const MAX_STEPS_PER_SECOND = 3;
-
 const getLocalDate = () => {
   const date = new Date();
   const month = String(date.getMonth() + 1).padStart(2, "0");
@@ -41,8 +34,7 @@ const getLocalDate = () => {
 };
 
 export default function DeviceSyncSection({ onSyncSuccess }) {
-  const { theme, user, token, updateUserStats, recordDailySteps } =
-    useAuthStore();
+  const { theme, user, updateUserStats, recordDailySteps } = useAuthStore();
   const userId = String(user?._id || user?.id || "");
   const colors = getThemeColors(theme);
   const [isSynced, setIsSynced] = useState(user?.isDeviceSynced || false);
@@ -57,195 +49,8 @@ export default function DeviceSyncSection({ onSyncSuccess }) {
     setIsSynced(Boolean(user?.isDeviceSynced));
   }, [user?.isDeviceSynced]);
 
-  useEffect(() => {
-    if (!isSynced || !Pedometer) return undefined;
-
-    let isCancelled = false;
-    let isRefreshing = false;
-    let lastPushedSteps = null;
-    let previousSensorSteps = null;
-    let acceptedSteps = null;
-    let lastSampleAt = Date.now();
-    let pendingStepDelta = 0;
-    let pendingSince = lastSampleAt;
-    let sampleDate = getLocalDate();
-    let interval;
-
-    const refreshSteps = async () => {
-      if (isRefreshing || !userId || !Pedometer) return;
-      isRefreshing = true;
-
-      try {
-        const steps = await Pedometer.getTodayStepCountAsync();
-        if (isCancelled) return;
-        if (!Number.isFinite(steps) || steps < 0) {
-          console.warn("Pedometer returned an invalid step count.");
-          return;
-        }
-        const activeUser = useAuthStore.getState().user;
-        if (String(activeUser?._id || activeUser?.id || "") !== userId) return;
-
-        const date = getLocalDate();
-        const now = Date.now();
-        let validSteps;
-        const isBaseline = previousSensorSteps === null || date !== sampleDate;
-        if (isBaseline) {
-          previousSensorSteps = steps;
-          acceptedSteps =
-            activeUser?.stepUserId === userId &&
-            activeUser?.stepCountDate === date
-              ? Number(activeUser.dailySteps) || 0
-              : 0;
-          pendingStepDelta = 0;
-          pendingSince = now;
-          sampleDate = date;
-          validSteps = acceptedSteps;
-          // Only steps walked from here on are uploaded (as a delta).
-          lastPushedSteps = acceptedSteps;
-        } else {
-          const currentStoredSteps =
-            activeUser?.stepUserId === userId &&
-            activeUser?.stepCountDate === date
-              ? Number(activeUser.dailySteps) || 0
-              : 0;
-          if (currentStoredSteps !== acceptedSteps) {
-            // Changed elsewhere (manual add, server refresh) and already
-            // saved there: continue counting on top of it.
-            acceptedSteps = currentStoredSteps;
-            lastPushedSteps = currentStoredSteps;
-            previousSensorSteps = steps;
-            pendingStepDelta = 0;
-            pendingSince = now;
-          } else {
-            const delta = steps - previousSensorSteps;
-            previousSensorSteps = steps;
-            if (delta < 0) {
-              pendingStepDelta = 0;
-              pendingSince = now;
-            } else {
-              if (pendingStepDelta === 0) pendingSince = lastSampleAt;
-              pendingStepDelta += delta;
-              if (pendingStepDelta >= MIN_VALID_STEP_DELTA) {
-                const elapsedSeconds = Math.max(1, (now - pendingSince) / 1000);
-                if (pendingStepDelta / elapsedSeconds <= MAX_STEPS_PER_SECOND) {
-                  acceptedSteps = (acceptedSteps || 0) + pendingStepDelta;
-                }
-                pendingStepDelta = 0;
-                pendingSince = now;
-              }
-            }
-          }
-          validSteps = acceptedSteps || 0;
-        }
-        lastSampleAt = now;
-
-        const updatedUser = await recordDailySteps(validSteps, date);
-        if (isCancelled) return;
-        const dailySteps = updatedUser?.dailySteps ?? validSteps;
-        acceptedSteps = dailySteps;
-        onSyncSuccessRef.current?.(dailySteps);
-
-        if (token && lastPushedSteps !== null && dailySteps !== lastPushedSteps) {
-          try {
-            // Cumulative: upload only the newly walked steps, so the device
-            // never overwrites steps added manually or on another device.
-            const response = await axios.post(
-              `${BASE_URL}/api/exercise`,
-              { date, stepsDelta: dailySteps - lastPushedSteps },
-              { headers: { Authorization: `Bearer ${token}` } },
-            );
-            const serverSteps = Number(response.data?.data?.steps);
-            lastPushedSteps = Number.isFinite(serverSteps) ? serverSteps : dailySteps;
-            if (Number.isFinite(serverSteps)) acceptedSteps = serverSteps;
-
-            const activeUser = useAuthStore.getState().user;
-            if (
-              !isCancelled &&
-              String(activeUser?._id || activeUser?.id || "") === userId &&
-              response.data?.userStats
-            ) {
-              await updateUserStats({
-                ...response.data.userStats,
-                dailySteps: response.data.data?.steps ?? dailySteps,
-                stepCountDate: date,
-                stepUserId: userId,
-              });
-            }
-          } catch (error) {
-            console.error(
-              "Could not sync daily steps to the account:",
-              error?.response?.data?.message || error.message,
-            );
-          }
-        }
-      } catch (error) {
-        if (!isCancelled) {
-          console.error("Could not read today's device step count:", error);
-        }
-      } finally {
-        isRefreshing = false;
-      }
-    };
-
-    const startPolling = async () => {
-      try {
-        if (!Pedometer) {
-          setIsSynced(false);
-          await updateUserStats({ isDeviceSynced: false });
-          return;
-        }
-
-        const permission = await Pedometer.getPermissionsAsync();
-        if (isCancelled) return;
-        if (permission.status !== "granted") {
-          setIsSynced(false);
-          await updateUserStats({ isDeviceSynced: false });
-          return;
-        }
-
-        const isAvailable = await Pedometer.isAvailableAsync();
-        if (isCancelled) return;
-        if (!isAvailable) {
-          console.warn("Pedometer is unavailable on this device.");
-          setIsSynced(false);
-          await updateUserStats({ isDeviceSynced: false });
-          return;
-        }
-
-        await refreshSteps();
-        await startBackgroundStepTracking().catch((error) => {
-          console.warn(
-            "Background step tracking is unavailable:",
-            error.message,
-          );
-        });
-        if (!isCancelled) {
-          interval = setInterval(refreshSteps, STEP_SYNC_INTERVAL_MS);
-        }
-      } catch (error) {
-        if (!isCancelled) {
-          console.error("Could not start device step synchronization:", error);
-          setIsSynced(false);
-          await updateUserStats({ isDeviceSynced: false });
-        }
-      }
-    };
-
-    startPolling();
-    const appStateSubscription = AppState.addEventListener(
-      "change",
-      (state) => {
-        if (state === "active") refreshSteps();
-      },
-    );
-
-    return () => {
-      isCancelled = true;
-      if (interval) clearInterval(interval);
-      appStateSubscription.remove();
-    };
-  }, [isSynced, recordDailySteps, token, updateUserStats, userId]);
-
+  // Step reading and uploading run once, app-wide (hooks/useDeviceStepSync,
+  // mounted in App.js). This card only shows status and connects/disconnects.
   const executeDisconnect = () => {
     setIsSynced(false);
     updateUserStats({ isDeviceSynced: false });
@@ -330,6 +135,9 @@ export default function DeviceSyncSection({ onSyncSuccess }) {
               return false;
             },
           );
+          // Count from now on: start today's shared sensor baseline fresh
+          // (before sync is switched on, so no reading uses an old baseline).
+          await resetStepSensorBaseline(userId, date);
           await updateUserStats({ isDeviceSynced: true });
           setIsSynced(true);
           setSyncing(false);

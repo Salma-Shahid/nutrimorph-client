@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import {
   StyleSheet,
   Text,
@@ -44,6 +44,33 @@ export default function MealPlanScreen({ navigation }) {
   const [selectedDayIndex, setSelectedDayIndex] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
   const [showTrialModal, setShowTrialModal] = useState(false);
+  // Busy for the whole generate -> ad -> feedback sequence. The ref blocks
+  // double taps synchronously; the state drives the button UI.
+  const generatingRef = useRef(false);
+  const [generationPhase, setGenerationPhase] = useState(null); // null | "generating" | "ad"
+  // Inline, non-modal success feedback (no Modal right after a full-screen ad).
+  const [successBanner, setSuccessBanner] = useState(null);
+  const bannerTimerRef = useRef(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      clearTimeout(bannerTimerRef.current);
+    };
+  }, []);
+
+  const showSuccessBanner = (message) => {
+    if (!mountedRef.current) return;
+    clearTimeout(bannerTimerRef.current);
+    setSuccessBanner(message);
+    bannerTimerRef.current = setTimeout(() => {
+      if (mountedRef.current) setSuccessBanner(null);
+    }, 6000);
+  };
+
+  const isGenerating = generationPhase !== null;
 
   const globalDietOptions = [
     "Desi / Pakistani Standard",
@@ -96,41 +123,59 @@ export default function MealPlanScreen({ navigation }) {
   }, [activeMealPlan, mealPlanCacheKey, userId]);
 
   const handleGenerate = async () => {
+    if (generatingRef.current) return;
     if (!isPro && duration !== 3) {
       setShowTrialModal(true);
       return;
     }
 
-    const res = await generateMealPlan({
-      goal,
-      dietType,
-      duration: Number(duration),
-      targetCalories: Number(targetCalories) || 2000,
-      preferredMealsCount: user?.preferredMealsCount || 4,
-    });
+    generatingRef.current = true;
+    setGenerationPhase("generating");
+    setSuccessBanner(null);
+    const requestedDuration = duration;
+    try {
+      const res = await generateMealPlan({
+        goal,
+        dietType,
+        duration: Number(requestedDuration),
+        targetCalories: Number(targetCalories) || 2000,
+        preferredMealsCount: user?.preferredMealsCount || 4,
+      });
 
-    if (!res.success) {
-      if (res.code === "TRIAL_REQUIRED" || res.status === 403) {
-        setShowTrialModal(true);
+      if (res.busy) return; // another generation is already running
+
+      if (!res.success) {
+        if (res.code === "TRIAL_REQUIRED" || res.status === 403) {
+          setShowTrialModal(true);
+          return;
+        }
+        Alert.alert(
+          "Pro Feature Required",
+          res.message || "Please upgrade to access AI Meal Planner.",
+          [
+            { text: "Cancel", style: "cancel" },
+            {
+              text: "Upgrade to Pro",
+              onPress: () => navigation.navigate("SubscriptionScreen"),
+            },
+          ],
+        );
         return;
       }
-      Alert.alert(
-        "Pro Feature Required",
-        res.message || "Please upgrade to access AI Meal Planner.",
-        [
-          { text: "Cancel", style: "cancel" },
-          {
-            text: "Upgrade to Pro",
-            onPress: () => navigation.navigate("SubscriptionScreen"),
-          },
-        ],
+
+      if (!isPro) {
+        if (mountedRef.current) setGenerationPhase("ad");
+        // Resolves only after the ad is closed and the app has settled back
+        // in the foreground (see services/ads.js).
+        await showTestInterstitialAfterAction(user);
+      }
+      // Non-blocking inline banner instead of a Modal dialog.
+      showSuccessBanner(
+        `Your ${requestedDuration}-day personalized meal plan is ready!`,
       );
-    } else {
-      if (!isPro) await showTestInterstitialAfterAction(user);
-      Alert.alert(
-        "Success",
-        `Your ${duration}-day personalized meal plan is ready!`,
-      );
+    } finally {
+      generatingRef.current = false;
+      if (mountedRef.current) setGenerationPhase(null);
     }
   };
 
@@ -178,6 +223,36 @@ export default function MealPlanScreen({ navigation }) {
             Custom diet plans powered by Gemini AI
           </Text>
         </View>
+
+        {/* Inline success banner (non-modal; safe right after an ad) */}
+        {successBanner ? (
+          <TouchableOpacity
+            activeOpacity={0.8}
+            onPress={() => setSuccessBanner(null)}
+            accessibilityRole="alert"
+            accessibilityLabel={`${successBanner} Tap to dismiss.`}
+            style={[
+              styles.successBanner,
+              {
+                backgroundColor: colors.inputBg,
+                borderColor: colors.primary,
+              },
+            ]}
+          >
+            <Ionicons
+              name="checkmark-circle"
+              size={20}
+              color={colors.primary}
+              style={{ marginRight: 8 }}
+            />
+            <Text
+              style={[styles.successBannerText, { color: colors.text }]}
+            >
+              {successBanner}
+            </Text>
+            <Ionicons name="close" size={18} color={colors.textSecondary} />
+          </TouchableOpacity>
+        ) : null}
 
         {/* Generator Form Card */}
         <View
@@ -321,11 +396,25 @@ export default function MealPlanScreen({ navigation }) {
 
           {/* Dynamic Generate Button */}
           <TouchableOpacity
-            style={[styles.generateBtn, { backgroundColor: colors.primary }]}
+            style={[
+              styles.generateBtn,
+              { backgroundColor: colors.primary },
+              (isLoading || isGenerating) && { opacity: 0.7 },
+            ]}
             onPress={handleGenerate}
-            disabled={isLoading}
+            disabled={isLoading || isGenerating}
+            accessibilityState={{ disabled: isLoading || isGenerating, busy: isGenerating }}
           >
-            {isLoading ? (
+            {isGenerating ? (
+              <>
+                <ActivityIndicator color="#FFF" style={{ marginRight: 8 }} />
+                <Text style={styles.generateBtnText}>
+                  {generationPhase === "ad"
+                    ? "Preparing your plan…"
+                    : "Generating…"}
+                </Text>
+              </>
+            ) : isLoading ? (
               <ActivityIndicator color="#FFF" />
             ) : (
               <>
@@ -524,6 +613,15 @@ const styles = StyleSheet.create({
     elevation: 5,
   },
   generateBtnText: { color: "#FFF", fontWeight: "bold", fontSize: 15 },
+  successBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    padding: 12,
+    borderRadius: 12,
+    borderWidth: 1,
+    marginBottom: 16,
+  },
+  successBannerText: { flex: 1, fontSize: 13, fontWeight: "600" },
   dayTab: {
     paddingHorizontal: 16,
     paddingVertical: 8,

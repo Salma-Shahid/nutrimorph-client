@@ -22,6 +22,7 @@ import { getThemeColors } from "./src/theme/colors";
 import { ensureWaterReminderScheduled } from "./src/services/notificationService";
 import { stopBackgroundStepTracking } from "./src/services/stepTrackingTask";
 import { initializeMobileAds } from "./src/services/ads";
+import useDeviceStepSync from "./src/hooks/useDeviceStepSync";
 import {
   identifyRevenueCatUser,
   resetRevenueCatUser,
@@ -46,6 +47,10 @@ export default function App() {
   const [isInitializing, setIsInitializing] = useState(true);
   const isDark = theme === "dark";
   const colors = getThemeColors(theme);
+
+  // Single app-wide device step reader (foreground). Inert until a signed-in
+  // user has connected a device.
+  useDeviceStepSync();
 
   useEffect(() => {
     useMealStore.setState({

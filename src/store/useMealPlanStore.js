@@ -20,6 +20,48 @@ const activeUserId = () => {
   return String(user?._id || user?.id || "");
 };
 
+// Only one generation request at a time (prevents duplicate AI calls and
+// duplicate post-generation ads from rapid taps).
+let generationInFlight = false;
+
+// The generation request itself (unchanged behaviour).
+const generateMealPlanRequest = async (set, planData) => {
+  const requestUserId = activeUserId();
+  set({ isLoading: true, error: null });
+  try {
+    const token = await getToken();
+    const res = await axios.post(`${API_URL}/generate`, planData, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+
+    // Ignore responses that arrive after an account switch.
+    if (activeUserId() !== requestUserId) {
+      return { success: false, message: "The active account has changed." };
+    }
+    if (res.data?.success) {
+      set({ activeMealPlan: res.data.data, isLoading: false });
+      return { success: true, data: res.data.data };
+    }
+    set({ isLoading: false });
+    return {
+      success: false,
+      message: res.data?.message || "Meal plan generation failed.",
+    };
+  } catch (error) {
+    if (activeUserId() !== requestUserId) {
+      return { success: false, message: "The active account has changed." };
+    }
+    const errorMsg = error?.response?.data?.message || error.message;
+    set({ error: errorMsg, isLoading: false });
+    return {
+      success: false,
+      message: errorMsg,
+      code: error?.response?.data?.code,
+      status: error?.response?.status,
+    };
+  }
+};
+
 export const useMealPlanStore = create((set) => ({
   activeMealPlan: null,
   isLoading: false,
@@ -27,39 +69,18 @@ export const useMealPlanStore = create((set) => ({
 
   // 1. Generate Custom Duration Meal Plan via Gemini AI
   generateMealPlan: async (planData) => {
-    const requestUserId = activeUserId();
-    set({ isLoading: true, error: null });
+    if (generationInFlight) {
+      return {
+        success: false,
+        busy: true,
+        message: "A meal plan is already being generated.",
+      };
+    }
+    generationInFlight = true;
     try {
-      const token = await getToken();
-      const res = await axios.post(`${API_URL}/generate`, planData, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-
-      // Ignore responses that arrive after an account switch.
-      if (activeUserId() !== requestUserId) {
-        return { success: false, message: "The active account has changed." };
-      }
-      if (res.data?.success) {
-        set({ activeMealPlan: res.data.data, isLoading: false });
-        return { success: true, data: res.data.data };
-      }
-      set({ isLoading: false });
-      return {
-        success: false,
-        message: res.data?.message || "Meal plan generation failed.",
-      };
-    } catch (error) {
-      if (activeUserId() !== requestUserId) {
-        return { success: false, message: "The active account has changed." };
-      }
-      const errorMsg = error?.response?.data?.message || error.message;
-      set({ error: errorMsg, isLoading: false });
-      return {
-        success: false,
-        message: errorMsg,
-        code: error?.response?.data?.code,
-        status: error?.response?.status,
-      };
+      return await generateMealPlanRequest(set, planData);
+    } finally {
+      generationInFlight = false;
     }
   },
 
