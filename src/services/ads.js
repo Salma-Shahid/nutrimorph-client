@@ -1,5 +1,5 @@
 import Constants from "expo-constants";
-import { AppState, InteractionManager, Platform } from "react-native";
+import { AppState, Platform } from "react-native";
 import { isActiveProUser } from "../utils/subscription";
 import { diag } from "../utils/diagLog"; // TEMP grey-screen diagnostics
 
@@ -18,19 +18,31 @@ const POST_AD_SETTLE_MS = 350;
 // treat the ad as closed after this long.
 const MISSED_CLOSE_FALLBACK_MS = 1500;
 
-// Resolves once the app is in the foreground, interactions have finished and
-// a short settle delay has passed.
+// Removes any listener handle safely. react-native-google-mobile-ads'
+// addAdEventListener returns a plain unsubscribe FUNCTION, while
+// AppState.addEventListener returns an object with remove(). Calling
+// `.remove()` on the ad's function threw a TypeError inside the CLOSED
+// handler: the promise never resolved and, as an uncaught fatal JS error,
+// React Native destroyed the React instance (grey screen after the ad).
+const unsubscribe = (subscription) => {
+  try {
+    if (typeof subscription === "function") subscription();
+    else subscription?.remove?.();
+  } catch (error) {
+    diag("Ad listener cleanup failed", error);
+  }
+};
+
+// Resolves once the app is back in the foreground and a short settle delay
+// has passed. (No InteractionManager: it is a deprecated stub in this React
+// Native version whose error path itself throws.)
 const waitForAppToSettle = () =>
   new Promise((resolve) => {
     const settle = () => {
-      diag("Ad settle: app active, waiting for interactions");
-      InteractionManager.runAfterInteractions(() => {
-        diag("Ad settle: interactions done");
-        setTimeout(() => {
-          diag("Ad settle: complete");
-          resolve();
-        }, POST_AD_SETTLE_MS);
-      });
+      setTimeout(() => {
+        diag("Ad settle: complete");
+        resolve();
+      }, POST_AD_SETTLE_MS);
     };
     diag("Ad settle: start", { appState: AppState.currentState });
     if (AppState.currentState === "active") {
@@ -39,7 +51,7 @@ const waitForAppToSettle = () =>
     }
     const subscription = AppState.addEventListener("change", (state) => {
       if (state !== "active") return;
-      subscription.remove();
+      unsubscribe(subscription);
       settle();
     });
   });
@@ -116,8 +128,9 @@ const runInterstitial = async () => {
         diag("Interstitial finish", { result, reason, opened });
         clearTimeout(loadTimeout);
         clearTimeout(missedCloseTimer);
-        subscriptions.forEach((subscription) => subscription.remove());
+        // Resolve first: listener cleanup can never block the caller again.
         resolve(result);
+        subscriptions.forEach(unsubscribe);
       };
       // Only the load is time-limited; it is cancelled as soon as the ad
       // loads, so a long video can never "time out" while it is on screen.
@@ -214,8 +227,10 @@ export const showRewardedAd = async ({ userId } = {}) => {
         if (completed) return;
         completed = true;
         clearTimeout(loadTimeout);
-        subscriptions.forEach((subscription) => subscription.remove());
+        // Same fix as the interstitial: resolve first, then clean up safely
+        // (ad listeners return unsubscribe functions, not { remove }).
         resolve(result);
+        subscriptions.forEach(unsubscribe);
       };
       // Only the load is time-limited; watching the ad is not.
       const loadTimeout = setTimeout(

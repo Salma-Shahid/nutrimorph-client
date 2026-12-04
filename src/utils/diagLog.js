@@ -65,6 +65,10 @@ const schedulePersist = () => {
   persistTimer = setTimeout(persistNow, PERSIST_DELAY_MS);
 };
 
+// Write the log now (no timer): used around lifecycle events and errors,
+// where JS timers may never get another chance to run.
+export const flushDiagLog = () => persistNow();
+
 export const diag = (tag, data) => {
   if (!DIAG_ENABLED) return;
   const time = new Date().toISOString().slice(11, 23);
@@ -160,11 +164,17 @@ if (DIAG_ENABLED) {
   AppState.addEventListener("change", (state) => {
     diag("AppState change", { state });
     if (state === "active") startHeartbeat();
-    else persistNow();
+    persistNow();
   });
   // Android-only events (no-ops elsewhere): focus/blur of the RN window.
-  AppState.addEventListener("focus", () => diag("AppState focus"));
-  AppState.addEventListener("blur", () => diag("AppState blur"));
+  AppState.addEventListener("focus", () => {
+    diag("AppState focus");
+    persistNow();
+  });
+  AppState.addEventListener("blur", () => {
+    diag("AppState blur");
+    persistNow();
+  });
 
   Dimensions.addEventListener("change", ({ window, screen }) =>
     diag("Dimensions change", { window, screen }),

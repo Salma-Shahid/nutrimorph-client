@@ -2,6 +2,7 @@ import "./src/services/stepTrackingTask";
 // TEMP diagnostics (grey screen after interstitial): loaded first so its
 // AppState/Dimensions listeners and heartbeat start with the JS runtime.
 import { addDiagBackListener, diag } from "./src/utils/diagLog";
+import { installJsErrorGuard } from "./src/utils/jsErrorGuard";
 import RootErrorBoundary from "./src/components/RootErrorBoundary";
 import React, { useEffect, useRef, useState } from "react";
 import {
@@ -43,6 +44,10 @@ import SubscriptionScreen from "./src/screens/SubscriptionScreen";
 import SavedMealsScreen from "./src/screens/SavedMealsScreen";
 
 const Stack = createNativeStackNavigator();
+
+// An uncaught JS error after startup must not silently destroy the React
+// instance (grey screen). See src/utils/jsErrorGuard.js.
+installJsErrorGuard();
 
 // TEMP diagnostics: >1 means App was mounted again in the same JS runtime
 // (e.g. the activity/root view was recreated).
