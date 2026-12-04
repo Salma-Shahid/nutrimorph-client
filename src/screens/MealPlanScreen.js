@@ -18,6 +18,9 @@ import { saveDataToCache, getDataFromCache } from "../utils/cache";
 import { isActiveProUser } from "../utils/subscription";
 import UpgradeTrialModal from "../components/UpgradeTrialModal";
 import { showTestInterstitialAfterAction } from "../services/ads";
+import { diag } from "../utils/diagLog"; // TEMP grey-screen diagnostics
+
+let mealPlanRenderCount = 0; // TEMP diagnostics
 
 export default function MealPlanScreen({ navigation }) {
   const user = useAuthStore((state) => state.user);
@@ -55,11 +58,21 @@ export default function MealPlanScreen({ navigation }) {
 
   useEffect(() => {
     mountedRef.current = true;
+    diag("MealPlanScreen mounted");
     return () => {
       mountedRef.current = false;
       clearTimeout(bannerTimerRef.current);
+      diag("MealPlanScreen unmounted");
     };
   }, []);
+
+  // TEMP diagnostics: phase/banner transitions.
+  useEffect(() => {
+    diag("MealPlan phase", { phase: generationPhase });
+  }, [generationPhase]);
+  useEffect(() => {
+    diag("MealPlan banner", { visible: Boolean(successBanner) });
+  }, [successBanner]);
 
   const showSuccessBanner = (message) => {
     if (!mountedRef.current) return;
@@ -133,6 +146,7 @@ export default function MealPlanScreen({ navigation }) {
     setGenerationPhase("generating");
     setSuccessBanner(null);
     const requestedDuration = duration;
+    diag("MealPlan generate: start", { duration: requestedDuration, isPro });
     try {
       const res = await generateMealPlan({
         goal,
@@ -140,6 +154,12 @@ export default function MealPlanScreen({ navigation }) {
         duration: Number(requestedDuration),
         targetCalories: Number(targetCalories) || 2000,
         preferredMealsCount: user?.preferredMealsCount || 4,
+      });
+      diag("MealPlan generate: result", {
+        success: Boolean(res.success),
+        busy: Boolean(res.busy),
+        status: res.status,
+        days: res.data?.days?.length,
       });
 
       if (res.busy) return; // another generation is already running
@@ -167,15 +187,24 @@ export default function MealPlanScreen({ navigation }) {
         if (mountedRef.current) setGenerationPhase("ad");
         // Resolves only after the ad is closed and the app has settled back
         // in the foreground (see services/ads.js).
-        await showTestInterstitialAfterAction(user);
+        diag("MealPlan ad: requesting interstitial");
+        const shown = await showTestInterstitialAfterAction(user);
+        diag("MealPlan ad: returned", {
+          shown,
+          mounted: mountedRef.current,
+        });
       }
       // Non-blocking inline banner instead of a Modal dialog.
       showSuccessBanner(
         `Your ${requestedDuration}-day personalized meal plan is ready!`,
       );
+    } catch (error) {
+      diag("MealPlan generate: threw", error);
+      throw error;
     } finally {
       generatingRef.current = false;
       if (mountedRef.current) setGenerationPhase(null);
+      diag("MealPlan generate: finished");
     }
   };
 
@@ -199,8 +228,23 @@ export default function MealPlanScreen({ navigation }) {
 
   const currentDayPlan = activeMealPlan?.days?.[selectedDayIndex];
 
+  mealPlanRenderCount += 1;
+  diag("MealPlan render", {
+    render: mealPlanRenderCount,
+    phase: generationPhase,
+    isLoading,
+    planDays: activeMealPlan?.days?.length || 0,
+    banner: Boolean(successBanner),
+    trialModal: showTrialModal,
+  });
+
   return (
-    <SafeAreaView style={[styles.container, { backgroundColor: colors.bg }]}>
+    <SafeAreaView
+      style={[styles.container, { backgroundColor: colors.bg }]}
+      onLayout={(event) =>
+        diag("MealPlan layout", event.nativeEvent.layout)
+      }
+    >
       <ScrollView
         contentContainerStyle={styles.scrollContent}
         refreshControl={

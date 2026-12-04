@@ -1,6 +1,7 @@
 import Constants from "expo-constants";
 import { AppState, InteractionManager, Platform } from "react-native";
 import { isActiveProUser } from "../utils/subscription";
+import { diag } from "../utils/diagLog"; // TEMP grey-screen diagnostics
 
 let adsReady = false;
 // One interstitial at a time: a second request while one is loading or on
@@ -22,10 +23,16 @@ const MISSED_CLOSE_FALLBACK_MS = 1500;
 const waitForAppToSettle = () =>
   new Promise((resolve) => {
     const settle = () => {
+      diag("Ad settle: app active, waiting for interactions");
       InteractionManager.runAfterInteractions(() => {
-        setTimeout(resolve, POST_AD_SETTLE_MS);
+        diag("Ad settle: interactions done");
+        setTimeout(() => {
+          diag("Ad settle: complete");
+          resolve();
+        }, POST_AD_SETTLE_MS);
       });
     };
+    diag("Ad settle: start", { appState: AppState.currentState });
     if (AppState.currentState === "active") {
       settle();
       return;
@@ -68,10 +75,14 @@ const showInterstitialAfterAction = async (user) => {
     Platform.OS === "web" ||
     Constants.appOwnership === "expo"
   ) {
+    diag("Interstitial skipped", { adsReady, isPro: isActiveProUser(user) });
     return false;
   }
 
-  if (interstitialInFlight) return interstitialInFlight;
+  if (interstitialInFlight) {
+    diag("Interstitial already in flight: reusing");
+    return interstitialInFlight;
+  }
   interstitialInFlight = runInterstitial().finally(() => {
     interstitialInFlight = null;
   });
@@ -99,9 +110,10 @@ const runInterstitial = async () => {
       let opened = false;
       let missedCloseTimer = null;
       const subscriptions = [];
-      const finish = (result) => {
+      const finish = (result, reason) => {
         if (completed) return;
         completed = true;
+        diag("Interstitial finish", { result, reason, opened });
         clearTimeout(loadTimeout);
         clearTimeout(missedCloseTimer);
         subscriptions.forEach((subscription) => subscription.remove());
@@ -110,27 +122,35 @@ const runInterstitial = async () => {
       // Only the load is time-limited; it is cancelled as soon as the ad
       // loads, so a long video can never "time out" while it is on screen.
       const loadTimeout = setTimeout(
-        () => finish(false),
+        () => finish(false, "load timeout"),
         INTERSTITIAL_LOAD_TIMEOUT_MS,
       );
 
       subscriptions.push(
         ad.addAdEventListener(AdEventType.LOADED, () => {
           clearTimeout(loadTimeout);
+          diag("Interstitial LOADED", { completed, showRequested });
           if (completed || showRequested) return;
           showRequested = true;
+          diag("Interstitial show() called");
           ad.show().catch((error) => {
             console.error("Could not display the interstitial ad:", error);
-            finish(false);
+            diag("Interstitial show() failed", error);
+            finish(false, "show failed");
           });
         }),
         ad.addAdEventListener(AdEventType.OPENED, () => {
           opened = true;
+          diag("Interstitial OPENED");
         }),
-        ad.addAdEventListener(AdEventType.CLOSED, () => finish(true)),
+        ad.addAdEventListener(AdEventType.CLOSED, () => {
+          diag("Interstitial CLOSED");
+          finish(true, "closed");
+        }),
         ad.addAdEventListener(AdEventType.ERROR, (error) => {
           console.error("Interstitial ad error:", error);
-          finish(opened);
+          diag("Interstitial ERROR", error);
+          finish(opened, "error");
         }),
         // Safety net: if the SDK never reports CLOSED after the ad was shown,
         // resolve once the app has been back in the foreground for a moment.
@@ -138,20 +158,23 @@ const runInterstitial = async () => {
           clearTimeout(missedCloseTimer);
           if (state === "active" && opened) {
             missedCloseTimer = setTimeout(
-              () => finish(true),
+              () => finish(true, "missed-close fallback"),
               MISSED_CLOSE_FALLBACK_MS,
             );
           }
         }),
       );
+      diag("Interstitial load() requested");
       ad.load();
     });
 
     // Let Android finish switching back from the ad's activity first.
     if (shown) await waitForAppToSettle();
+    diag("Interstitial resolved", { shown });
     return shown;
   } catch (error) {
     console.error("Google Mobile Ads is unavailable in this build:", error);
+    diag("Interstitial unavailable", error);
     return false;
   }
 };
