@@ -17,16 +17,15 @@ const BASE_URL =
   process.env.EXPO_PUBLIC_API_URL || "https://api.nutrimorph.app";
 const API_URL = `${BASE_URL}/api/auth`;
 
-const getLocalDate = () => {
-  const date = new Date();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${date.getFullYear()}-${month}-${day}`;
-};
-
 const getUserId = (user) => String(user?._id || user?.id || "");
-const getDailyStepsKey = (userId, date) =>
-  `dailySteps:${encodeURIComponent(userId)}:${date}`;
+const STEP_BADGES = [
+  { target: 5000, badgeId: "step_5k" },
+  { target: 10000, badgeId: "step_10k" },
+  { target: 15000, badgeId: "step_15k" },
+  { target: 20000, badgeId: "step_20k" },
+  { target: 25000, badgeId: "step_25k" },
+  { target: 30000, badgeId: "step_30k" },
+];
 
 const normalizeBadgeId = (badge) => {
   const badgeId =
@@ -326,80 +325,52 @@ export const useAuthStore = create((set, get) => ({
     await AsyncStorage.setItem("user", JSON.stringify(updatedUser));
   },
 
-  recordDailySteps: async (steps, date) => {
+  // Writes today's step parts (from services/stepSync, the only writer):
+  // { dailySteps, dailyDeviceSteps, dailyManualSteps, stepCountDate,
+  // stepUserId }, and unlocks the local daily step badges.
+  applyDailyStepParts: async (patch) => {
     const currentUser = get().user;
-    if (!currentUser) return null;
     const userId = getUserId(currentUser);
-    if (!userId) return null;
-
-    const stepDate = date || getLocalDate();
-    const incomingSteps = Number.isFinite(Number(steps))
-      ? Math.max(0, Math.floor(Number(steps)))
-      : 0;
-    const storageKey = getDailyStepsKey(userId, stepDate);
-    const storedStepsValue = await AsyncStorage.getItem(storageKey);
-    if (getUserId(get().user) !== userId) return null;
-    const latestUser = get().user;
-    const storedSteps = Number(storedStepsValue);
-    const existingSteps =
-      storedStepsValue !== null && Number.isFinite(storedSteps)
-        ? storedSteps
-        : latestUser.stepUserId === userId &&
-            latestUser.stepCountDate === stepDate
-          ? Number(latestUser.dailySteps) || 0
-          : 0;
-    const dailySteps = Math.max(existingSteps, incomingSteps);
-    const stepBadges = [
-      { target: 5000, badgeId: "step_5k" },
-      { target: 10000, badgeId: "step_10k" },
-      { target: 15000, badgeId: "step_15k" },
-      { target: 20000, badgeId: "step_20k" },
-      { target: 25000, badgeId: "step_25k" },
-      { target: 30000, badgeId: "step_30k" },
-    ]
-      .filter(({ target }) => dailySteps >= target)
-      .map(({ badgeId }) => ({
-        badgeId,
-        unlockedAt: new Date().toISOString(),
-      }));
-
-    const updatedUser = {
-      ...latestUser,
-      dailySteps,
-      stepCountDate: stepDate,
-      stepUserId: userId,
-      unlockedBadges: mergeUnlockedBadges(
-        latestUser.unlockedBadges,
-        stepBadges,
-      ),
-    };
-    set({ user: updatedUser });
-    await AsyncStorage.setItem(storageKey, String(dailySteps));
-    if (getUserId(get().user) === userId) {
-      await AsyncStorage.setItem("user", JSON.stringify(updatedUser));
+    if (!userId || (patch?.stepUserId && patch.stepUserId !== userId)) {
+      return null;
     }
-    return updatedUser;
-  },
-
-  setDailySteps: async (steps, date) => {
-    const currentUser = get().user;
-    const userId = getUserId(currentUser);
-    if (!userId) return null;
-
-    const stepDate = date || getLocalDate();
-    const dailySteps = Math.max(0, Math.floor(Number(steps) || 0));
+    const dailySteps = Math.max(0, Math.floor(Number(patch?.dailySteps) || 0));
+    const stepBadges = STEP_BADGES.filter(
+      ({ target }) => dailySteps >= target,
+    ).map(({ badgeId }) => ({
+      badgeId,
+      unlockedAt: new Date().toISOString(),
+    }));
     const updatedUser = {
       ...currentUser,
+      ...patch,
       dailySteps,
-      stepCountDate: stepDate,
-      stepUserId: userId,
+      unlockedBadges: mergeUnlockedBadges(currentUser.unlockedBadges, stepBadges),
     };
-    const storageKey = getDailyStepsKey(userId, stepDate);
-    await AsyncStorage.setItem(storageKey, String(dailySteps));
-    if (getUserId(get().user) !== userId) return null;
     set({ user: updatedUser });
     await AsyncStorage.setItem("user", JSON.stringify(updatedUser));
     return updatedUser;
+  },
+
+  // Starts a new day at 0 steps, but only if nothing was recorded for `date`
+  // yet (checked synchronously, so it can never overwrite fresher parts).
+  resetStepDayIfStale: async (date) => {
+    const currentUser = get().user;
+    const userId = getUserId(currentUser);
+    if (!userId) return;
+    if (currentUser.stepUserId === userId && currentUser.stepCountDate === date) {
+      return;
+    }
+    const updatedUser = {
+      ...currentUser,
+      dailySteps: 0,
+      dailyDeviceSteps: 0,
+      dailyManualSteps: 0,
+      stepCountDate: date,
+      stepUserId: userId,
+    };
+    set({ user: updatedUser });
+    await AsyncStorage.setItem("user", JSON.stringify(updatedUser));
   },
 
   // Signup / Register Function

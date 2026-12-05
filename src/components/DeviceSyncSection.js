@@ -34,7 +34,7 @@ const getLocalDate = () => {
 };
 
 export default function DeviceSyncSection({ onSyncSuccess }) {
-  const { theme, user, updateUserStats, recordDailySteps } = useAuthStore();
+  const { theme, user, updateUserStats } = useAuthStore();
   const userId = String(user?._id || user?.id || "");
   const colors = getThemeColors(theme);
   const [isSynced, setIsSynced] = useState(user?.isDeviceSynced || false);
@@ -120,7 +120,7 @@ export default function DeviceSyncSection({ onSyncSuccess }) {
             return;
           }
           const date = getLocalDate();
-          const syncedSteps =
+          const todaysTotal =
             activeUser.stepUserId === userId &&
             activeUser.stepCountDate === date
               ? Number(activeUser.dailySteps) || 0
@@ -141,13 +141,16 @@ export default function DeviceSyncSection({ onSyncSuccess }) {
           await updateUserStats({ isDeviceSynced: true });
           setIsSynced(true);
           setSyncing(false);
-          const updatedUser = await recordDailySteps(syncedSteps, date);
-          onSyncSuccessRef.current?.(updatedUser?.dailySteps ?? syncedSteps);
+          // stepSync records device steps from the next reading on; today's
+          // existing total is kept as is (no second write here).
+          onSyncSuccessRef.current?.(todaysTotal);
 
           const trackingStatus = backgroundEnabled
             ? "Background tracking is enabled."
             : "Step updates will sync while the app is active. Background access was not granted.";
-          const successMsg = `Successfully connected with ${providerName}. Synced ${syncedSteps} steps. ${trackingStatus}`;
+          // Counting starts now (steps walked before connecting today are not
+          // imported), so don't claim a "synced" count.
+          const successMsg = `Successfully connected with ${providerName}. New steps are counted from now on and added to today's ${todaysTotal.toLocaleString("en-US")} steps. ${trackingStatus}`;
 
           Alert.alert("Success", successMsg);
         } catch (error) {

@@ -37,7 +37,7 @@ export const getDataFromCache = async (key) => {
 };
 
 // Remove every locally stored item that belongs to one user: dashboard and
-// meal-plan caches, daily step counters and pedometer sensor state.
+// meal-plan caches, daily step totals, manual steps and pedometer sensor state.
 export const clearUserScopedStorage = async (userId) => {
   if (!userId) return;
   const scope = encodeURIComponent(String(userId));
@@ -47,6 +47,7 @@ export const clearUserScopedStorage = async (userId) => {
       (key) =>
         (key.startsWith(CACHE_PREFIX) && key.includes(`:${scope}`)) ||
         key.startsWith(`dailySteps:${scope}:`) ||
+        key.startsWith(`manualSteps:${scope}:`) ||
         key.startsWith(`stepSensorState:${scope}:`),
     );
     if (owned.length) await AsyncStorage.multiRemove(owned);

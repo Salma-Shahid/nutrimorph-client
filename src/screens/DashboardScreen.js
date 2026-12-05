@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useRef } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import {
   StyleSheet,
   Text,
@@ -9,6 +9,7 @@ import {
   FlatList,
   TextInput,
   RefreshControl,
+  AppState,
 } from "react-native";
 import { Alert } from "../components/AppDialog";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -27,6 +28,7 @@ import { isActiveProUser, getPlanLabel } from "../utils/subscription";
 import { getBmiInfo } from "../utils/bmi";
 import NeonCard from "../components/NeonCard";
 import useSyncedCounter from "../hooks/useSyncedCounter";
+import { adoptServerSteps, saveManualSteps } from "../services/stepSync";
 import axios from "axios";
 
 const API_BASE_URL =
@@ -50,9 +52,6 @@ export default function DashboardScreen({ navigation }) {
   const weeklyCacheKey = `weekly_summary:${cacheScope}`;
   const theme = useAuthStore((state) => state.theme);
   const colors = getThemeColors(theme);
-  const updateUserStats = useAuthStore((state) => state.updateUserStats);
-  const recordDailySteps = useAuthStore((state) => state.recordDailySteps);
-  const setDailySteps = useAuthStore((state) => state.setDailySteps);
   const refreshUserProfile = useAuthStore((state) => state.refreshUserProfile);
   const token = useAuthStore((state) => state.token);
 
@@ -97,90 +96,88 @@ export default function DashboardScreen({ navigation }) {
     return `${date.getFullYear()}-${month}-${day}`;
   };
   const todayKey = getLocalDate();
+  // `todayKey` is computed on render, so re-render at local midnight and on
+  // returning to the foreground: today's step/water counters then roll over
+  // even while the dashboard stays open.
+  const [, setRenderedDay] = useState(todayKey);
+  useEffect(() => {
+    let timer = null;
+    const refreshDay = () => setRenderedDay(getLocalDate());
+    const scheduleMidnight = () => {
+      const current = new Date();
+      const next = new Date(
+        current.getFullYear(),
+        current.getMonth(),
+        current.getDate() + 1,
+        0,
+        0,
+        1,
+      );
+      timer = setTimeout(() => {
+        refreshDay();
+        scheduleMidnight();
+      }, Math.max(1000, next.getTime() - current.getTime()));
+    };
+    scheduleMidnight();
+    const subscription = AppState.addEventListener("change", (state) => {
+      if (state === "active") refreshDay();
+    });
+    return () => {
+      clearTimeout(timer);
+      subscription.remove();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const authHeaders = { headers: { Authorization: `Bearer ${token}` } };
   const isStillActiveUser = () => idOf(useAuthStore.getState().user) === userId;
 
-  // ---- Steps: instant taps, debounced absolute-total sync ----------------
-  const storedDailySteps =
-    user?.stepUserId === userId && user?.stepCountDate === todayKey
-      ? Number(user.dailySteps) || 0
-      : 0;
+  // ---- Steps: device part + manual part (services/stepSync) -------------
+  // The device part is counted by stepSync from the pedometer; this screen
+  // only edits the manual part, so a tap can never overwrite device steps
+  // (and device steps never overwrite pending taps). Shown = device + manual.
+  const isTodaysSteps =
+    user?.stepUserId === userId && user?.stepCountDate === todayKey;
+  const deviceStepsToday = isTodaysSteps
+    ? Math.max(0, Math.floor(Number(user.dailyDeviceSteps) || 0))
+    : 0;
+  const manualStepsToday = isTodaysSteps
+    ? Number.isFinite(Number(user.dailyManualSteps))
+      ? Math.floor(Number(user.dailyManualSteps))
+      : // Recorded before the split: everything that is not device steps.
+        Math.floor(Number(user.dailySteps) || 0) - deviceStepsToday
+    : 0;
 
-  // Steps are cumulative: the app sends only the change since the last
-  // server-confirmed total (`stepsDelta`), so a stale or reset local count can
-  // never overwrite steps already saved today (other device, device sync).
-  const stepsBaseRef = useRef(storedDailySteps);
-
-  const syncSteps = useCallback(
-    async (total) => {
-      const today = getLocalDate();
+  // Manual changes are saved locally and uploaded as idempotent batches;
+  // resolves to the manual value to show (it can include changes made on
+  // another device). Bound to the day it was made on.
+  const syncManualSteps = useCallback(
+    async (manualValue) => {
       if (!isStillActiveUser()) return undefined;
-      // Local persistence first (user-scoped AsyncStorage key), then server.
-      await setDailySteps(total, today);
-      if (!token) return total;
-      const delta = total - stepsBaseRef.current;
-      if (delta === 0) return total;
-      const response = await axios.post(
-        `${API_BASE_URL}/api/exercise`,
-        { date: today, stepsDelta: delta },
-        authHeaders,
-      );
-      if (!response.data?.success) {
-        throw new Error(response.data?.message || "Step sync failed.");
-      }
-      if (!isStillActiveUser()) return undefined;
-      const serverSteps = Number(response.data.data?.steps ?? total);
-      stepsBaseRef.current = serverSteps;
-      if (response.data.userStats) {
-        await updateUserStats({
-          ...response.data.userStats,
-          dailySteps: serverSteps,
-          stepCountDate: today,
-          stepUserId: userId,
-        });
-      }
-      return serverSteps;
+      return saveManualSteps(userId, todayKey, manualValue);
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [setDailySteps, token, updateUserStats, userId],
+    [todayKey, userId],
   );
 
   const steps = useSyncedCounter({
-    value: storedDailySteps,
-    sync: syncSteps,
+    value: manualStepsToday,
+    sync: syncManualSteps,
+    // The shown total (device + manual) never goes below 0.
+    min: -deviceStepsToday,
     max: 1000000,
     resetKey: `${userId}:${todayKey}`,
   });
-  const stepCount = steps.count;
+  const stepCount = Math.max(0, deviceStepsToday + steps.count);
 
-  // Whenever nothing is pending, the shown count is the confirmed baseline
-  // (server fetch, device sync, or a completed sync).
+  // New day / account: start today's count at 0 unless stepSync already
+  // recorded something for today.
+  const resetStepDayIfStale = useAuthStore((state) => state.resetStepDayIfStale);
   useEffect(() => {
-    if (!steps.isDirty()) stepsBaseRef.current = stepCount;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [stepCount]);
-
-  // New day / account: today's baseline restarts from the stored value.
-  useEffect(() => {
-    stepsBaseRef.current = storedDailySteps;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [userId, todayKey]);
-
-  // New day / account without a synced device: start today's local count.
-  useEffect(() => {
-    if (!userId || user?.isDeviceSynced) return;
-    if (user?.stepUserId === userId && user?.stepCountDate === todayKey) return;
-    recordDailySteps(0, todayKey).catch((error) =>
+    if (!userId || isTodaysSteps) return;
+    resetStepDayIfStale(todayKey).catch((error) =>
       console.error("Could not reset the local daily step count:", error),
     );
-  }, [
-    recordDailySteps,
-    todayKey,
-    userId,
-    user?.isDeviceSynced,
-    user?.stepCountDate,
-    user?.stepUserId,
-  ]);
+  }, [isTodaysSteps, resetStepDayIfStale, todayKey, userId]);
 
   // ---- Water: same pattern, glasses persisted as an absolute count -------
   const water = useSyncedCounter({
@@ -214,9 +211,10 @@ export default function DashboardScreen({ navigation }) {
       if (!isStillActiveUser()) return;
       if (res.data?.success) {
         setCaloriesBurned(res.data.data.caloriesBurned || 0);
-        // Never let a fetch overwrite step taps that are still syncing.
+        // Never let a fetch overwrite step taps that are still syncing; the
+        // device part is never touched by it (stepSync keeps it).
         if (!steps.isDirty()) {
-          await setDailySteps(Number(res.data.data.steps) || 0, date);
+          await adoptServerSteps(userId, date, Number(res.data.data.steps) || 0);
         }
       }
     } catch (error) {
