@@ -16,7 +16,6 @@
 // alive. Render errors are still handled by RootErrorBoundary. During the
 // first seconds after launch, fatal errors keep their normal behaviour so
 // expo-updates can still roll back a broken update.
-import { diag, flushDiagLog } from "./diagLog";
 
 const STARTUP_GRACE_MS = 15000;
 const startedAt = Date.now();
@@ -40,17 +39,6 @@ export const installJsErrorGuard = () => {
   ErrorUtils.setGlobalHandler((error, isFatal) => {
     const afterStartup = Date.now() - startedAt > STARTUP_GRACE_MS;
     const keepFatal = Boolean(isFatal) && (__DEV__ || !afterStartup);
-    try {
-      diag(isFatal ? "JS FATAL error (uncaught)" : "JS error (uncaught)", {
-        message: String(error?.message || error),
-        name: error?.name,
-        stack: String(error?.stack || "").slice(0, 2000),
-        reportedAsFatal: keepFatal,
-      });
-      flushDiagLog();
-    } catch {
-      // Never let diagnostics interfere with error handling.
-    }
     if (typeof previousHandler === "function") {
       previousHandler(error, keepFatal);
     }

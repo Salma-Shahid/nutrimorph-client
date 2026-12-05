@@ -1,7 +1,6 @@
 import Constants from "expo-constants";
 import { AppState, Platform } from "react-native";
 import { isActiveProUser } from "../utils/subscription";
-import { diag } from "../utils/diagLog"; // TEMP grey-screen diagnostics
 
 let adsReady = false;
 // One interstitial at a time: a second request while one is loading or on
@@ -29,7 +28,7 @@ const unsubscribe = (subscription) => {
     if (typeof subscription === "function") subscription();
     else subscription?.remove?.();
   } catch (error) {
-    diag("Ad listener cleanup failed", error);
+    console.warn("Ad listener cleanup failed:", error);
   }
 };
 
@@ -39,12 +38,8 @@ const unsubscribe = (subscription) => {
 const waitForAppToSettle = () =>
   new Promise((resolve) => {
     const settle = () => {
-      setTimeout(() => {
-        diag("Ad settle: complete");
-        resolve();
-      }, POST_AD_SETTLE_MS);
+      setTimeout(resolve, POST_AD_SETTLE_MS);
     };
-    diag("Ad settle: start", { appState: AppState.currentState });
     if (AppState.currentState === "active") {
       settle();
       return;
@@ -87,12 +82,10 @@ const showInterstitialAfterAction = async (user) => {
     Platform.OS === "web" ||
     Constants.appOwnership === "expo"
   ) {
-    diag("Interstitial skipped", { adsReady, isPro: isActiveProUser(user) });
     return false;
   }
 
   if (interstitialInFlight) {
-    diag("Interstitial already in flight: reusing");
     return interstitialInFlight;
   }
   interstitialInFlight = runInterstitial().finally(() => {
@@ -125,7 +118,6 @@ const runInterstitial = async () => {
       const finish = (result, reason) => {
         if (completed) return;
         completed = true;
-        diag("Interstitial finish", { result, reason, opened });
         clearTimeout(loadTimeout);
         clearTimeout(missedCloseTimer);
         // Resolve first: listener cleanup can never block the caller again.
@@ -142,27 +134,21 @@ const runInterstitial = async () => {
       subscriptions.push(
         ad.addAdEventListener(AdEventType.LOADED, () => {
           clearTimeout(loadTimeout);
-          diag("Interstitial LOADED", { completed, showRequested });
           if (completed || showRequested) return;
           showRequested = true;
-          diag("Interstitial show() called");
           ad.show().catch((error) => {
             console.error("Could not display the interstitial ad:", error);
-            diag("Interstitial show() failed", error);
             finish(false, "show failed");
           });
         }),
         ad.addAdEventListener(AdEventType.OPENED, () => {
           opened = true;
-          diag("Interstitial OPENED");
         }),
         ad.addAdEventListener(AdEventType.CLOSED, () => {
-          diag("Interstitial CLOSED");
           finish(true, "closed");
         }),
         ad.addAdEventListener(AdEventType.ERROR, (error) => {
           console.error("Interstitial ad error:", error);
-          diag("Interstitial ERROR", error);
           finish(opened, "error");
         }),
         // Safety net: if the SDK never reports CLOSED after the ad was shown,
@@ -177,17 +163,14 @@ const runInterstitial = async () => {
           }
         }),
       );
-      diag("Interstitial load() requested");
       ad.load();
     });
 
     // Let Android finish switching back from the ad's activity first.
     if (shown) await waitForAppToSettle();
-    diag("Interstitial resolved", { shown });
     return shown;
   } catch (error) {
     console.error("Google Mobile Ads is unavailable in this build:", error);
-    diag("Interstitial unavailable", error);
     return false;
   }
 };

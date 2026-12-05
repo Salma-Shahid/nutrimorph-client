@@ -24,7 +24,6 @@ import { useAuthStore } from "../store/useAuthStore";
 import { getThemeColors } from "../theme/colors";
 import NotificationSettings from "../components/NotificationSettings";
 import DeviceSyncSection from "../components/DeviceSyncSection";
-import DiagnosticsPanel from "../components/DiagnosticsPanel"; // TEMP diagnostics
 import AdBanner from "../components/AdBanner";
 import { isActiveProUser, getPlanLabel } from "../utils/subscription";
 
@@ -468,9 +467,6 @@ export default function ProfileScreen({ navigation }) {
 
         {/* Health & Device Sync Section */}
         <DeviceSyncSection />
-
-        {/* TEMP: grey-screen diagnostics log (copy/share without adb) */}
-        <DiagnosticsPanel colors={colors} />
 
         {/* Subscription Plan Box (RevenueCat) */}
         <View

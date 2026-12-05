@@ -1,10 +1,7 @@
 import "./src/services/stepTrackingTask";
-// TEMP diagnostics (grey screen after interstitial): loaded first so its
-// AppState/Dimensions listeners and heartbeat start with the JS runtime.
-import { addDiagBackListener, diag } from "./src/utils/diagLog";
 import { installJsErrorGuard } from "./src/utils/jsErrorGuard";
 import RootErrorBoundary from "./src/components/RootErrorBoundary";
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   AppState,
   StatusBar,
@@ -49,11 +46,6 @@ const Stack = createNativeStackNavigator();
 // instance (grey screen). See src/utils/jsErrorGuard.js.
 installJsErrorGuard();
 
-// TEMP diagnostics: >1 means App was mounted again in the same JS runtime
-// (e.g. the activity/root view was recreated).
-let appMountCount = 0;
-let appRenderCount = 0;
-
 export default function App() {
   const { user, theme, loadStorage } = useAuthStore();
   const activeUserId = String(user?._id || user?.id || "");
@@ -61,34 +53,6 @@ export default function App() {
   const [isInitializing, setIsInitializing] = useState(true);
   const isDark = theme === "dark";
   const colors = getThemeColors(theme);
-  const navigationRef = useRef(null);
-
-  appRenderCount += 1;
-  diag("App render", {
-    render: appRenderCount,
-    isInitializing,
-    hasUser: Boolean(user),
-    isOnboarded: Boolean(user?.isOnboarded),
-  });
-
-  useEffect(() => {
-    appMountCount += 1;
-    diag("App mounted", { mountCount: appMountCount });
-    return () => diag("App unmounted", { mountCount: appMountCount });
-  }, []);
-
-  // Added after the navigator registers its back handler, so this observer
-  // runs first and sees every hardware back press (it never consumes it).
-  useEffect(() => {
-    if (isInitializing) return undefined;
-    const subscription = addDiagBackListener();
-    return () => subscription.remove();
-  }, [isInitializing]);
-
-  const logCurrentRoute = (event) => {
-    const route = navigationRef.current?.getCurrentRoute?.();
-    diag(`Navigation ${event}`, { route: route?.name });
-  };
 
   // Single app-wide device step reader (foreground). Inert until a signed-in
   // user has connected a device.
@@ -153,9 +117,7 @@ export default function App() {
 
       } catch (err) {
         console.error("Boot Load Error:", err);
-        diag("Boot load error", err);
       } finally {
-        diag("App initialization finished");
         setIsInitializing(false);
       }
     };
@@ -185,12 +147,7 @@ export default function App() {
 
   return (
     <RootErrorBoundary>
-    <View
-      style={[styles.container, { backgroundColor: colors.bg }]}
-      onLayout={(event) =>
-        diag("Root view layout", event.nativeEvent.layout)
-      }
-    >
+    <View style={[styles.container, { backgroundColor: colors.bg }]}>
     <SafeAreaProvider
       style={[styles.container, { backgroundColor: colors.bg }]}
     >
@@ -199,12 +156,7 @@ export default function App() {
         backgroundColor={colors.bg}
       />
 
-      <NavigationContainer
-        ref={navigationRef}
-        theme={isDark ? DarkTheme : DefaultTheme}
-        onReady={() => logCurrentRoute("ready")}
-        onStateChange={() => logCurrentRoute("state change")}
-      >
+      <NavigationContainer theme={isDark ? DarkTheme : DefaultTheme}>
         <Stack.Navigator screenOptions={{ headerShown: false }}>
           {user ? (
             !user.isOnboarded ? (

@@ -1,11 +1,9 @@
 import React, { Component } from "react";
 import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
-import { diag, recordDiagError } from "../utils/diagLog";
 
-// Root error boundary (added with the temporary grey-screen diagnostics).
-// Without it, any render error unmounts the whole app and leaves only the
-// bare Android window background (grey). With it, the error is logged and a
-// visible, recoverable screen is shown instead.
+// Root error boundary. Without it, any render error unmounts the whole app
+// and leaves only the bare Android window background (grey). With it, the
+// error is recorded and a visible, recoverable screen is shown instead.
 export default class RootErrorBoundary extends Component {
   state = { error: null };
 
@@ -14,14 +12,19 @@ export default class RootErrorBoundary extends Component {
   }
 
   componentDidCatch(error, info) {
-    recordDiagError(error, "RootErrorBoundary");
-    diag("RootErrorBoundary componentStack", {
-      stack: String(info?.componentStack || "").slice(0, 1500),
-    });
+    console.error("RootErrorBoundary caught:", error, info?.componentStack);
+    try {
+      const crashlytics = require("@react-native-firebase/crashlytics").default;
+      crashlytics().recordError(
+        error instanceof Error ? error : new Error(String(error)),
+        "RootErrorBoundary",
+      );
+    } catch {
+      // Crashlytics unavailable (Expo Go / web): ignore.
+    }
   }
 
   handleRetry = () => {
-    diag("RootErrorBoundary retry pressed");
     this.setState({ error: null });
   };
 
