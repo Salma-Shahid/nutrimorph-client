@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import {
   StyleSheet,
   Text,
@@ -28,6 +28,8 @@ import { isActiveProUser, getPlanLabel } from "../utils/subscription";
 import { getBmiInfo } from "../utils/bmi";
 import NeonCard from "../components/NeonCard";
 import useSyncedCounter from "../hooks/useSyncedCounter";
+import useStepPace from "../hooks/useStepPace";
+import StepPaceIndicator from "../components/StepPaceIndicator";
 import { adoptServerSteps, saveManualSteps } from "../services/stepSync";
 import axios from "axios";
 
@@ -85,6 +87,8 @@ export default function DashboardScreen({ navigation }) {
   // Gems/streak status from the server; refreshKey re-fetches it.
   const [gemStatus, setGemStatus] = useState(null);
   const [gemsRefreshKey, setGemsRefreshKey] = useState(0);
+  // Lets the header 💎 badge start the Gems card's rewarded-ad flow.
+  const gemsCardRef = useRef(null);
   // Store value is written by GemsStreakCard on every fetch/earn/revive.
   const gemCount = Number(user?.gems ?? gemStatus?.gems ?? 0) || 0;
 
@@ -168,6 +172,10 @@ export default function DashboardScreen({ navigation }) {
     resetKey: `${userId}:${todayKey}`,
   });
   const stepCount = Math.max(0, deviceStepsToday + steps.count);
+  // Walking/jogging/running from the device count only (manual taps never
+  // count as movement). Re-renders only when the pace category changes.
+  const isDeviceSynced = Boolean(user?.isDeviceSynced);
+  const stepPace = useStepPace(deviceStepsToday, isDeviceSynced && isTodaysSteps);
 
   // New day / account: start today's count at 0 unless stepSync already
   // recorded something for today.
@@ -518,9 +526,22 @@ export default function DashboardScreen({ navigation }) {
                   borderColor: "rgba(24, 201, 122, 0.35)",
                 },
               ]}
-              onPress={() => navigation.navigate("Achievements")}
+              onPress={() => {
+                // Free users: same rewarded-ad flow as the Gems card.
+                // Pro users are ad-free, so the badge keeps opening Awards.
+                const proForGems = gemStatus ? gemStatus.isPro : isPro;
+                if (!proForGems && gemsCardRef.current) {
+                  gemsCardRef.current.watchAd();
+                } else {
+                  navigation.navigate("Achievements");
+                }
+              }}
               accessibilityRole="button"
-              accessibilityLabel={`${gemCount} gems. Open Awards`}
+              accessibilityLabel={
+                (gemStatus ? gemStatus.isPro : isPro)
+                  ? `${gemCount} gems. Open Awards`
+                  : `${gemCount} gems. Watch an ad to earn more`
+              }
             >
               <Ionicons
                 name="diamond"
@@ -582,6 +603,7 @@ export default function DashboardScreen({ navigation }) {
           colors={colors}
         />
         <GemsStreakCard
+          ref={gemsCardRef}
           colors={colors}
           refreshKey={gemsRefreshKey}
           onStatus={setGemStatus}
@@ -842,6 +864,7 @@ export default function DashboardScreen({ navigation }) {
               {stepCount.toLocaleString("en-US")} / 10,000
             </Text>
           </View>
+          {isDeviceSynced && <StepPaceIndicator pace={stepPace} colors={colors} />}
           {steps.status === "offline" && (
             <Text style={[styles.syncNote, { color: colors.warning }]}>
               Saved on device · will sync when online

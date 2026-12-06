@@ -1,4 +1,11 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, {
+  forwardRef,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+} from "react";
 import {
   ActivityIndicator,
   StyleSheet,
@@ -13,13 +20,16 @@ import {
   TIER_STYLES,
   claimAdGems,
   fetchGemStatus,
+  getLocalDate,
   reviveStreak,
 } from "../services/gems";
 import { canShowRewardedAds, showRewardedAd } from "../services/ads";
 
 // Gems balance, Pro tier, and the broken-streak revive flow.
-// Free: watch a rewarded ad (+2 gems) → revive. Pro: monthly tier gems.
-export default function GemsStreakCard({ colors, refreshKey, onStatus, onUpgrade }) {
+// Free: tap the card (or the header 💎) to watch a rewarded ad for +2 gems,
+// any time, up to the server's daily cap. Pro: ad-free, monthly tier gems.
+// The parent can start the same ad flow through the ref: ref.current.watchAd().
+function GemsStreakCard({ colors, refreshKey, onStatus, onUpgrade }, ref) {
   const token = useAuthStore((state) => state.token);
   const userId = useAuthStore((state) => String(state.user?._id || state.user?.id || ""));
   const updateUserStats = useAuthStore((state) => state.updateUserStats);
@@ -27,6 +37,11 @@ export default function GemsStreakCard({ colors, refreshKey, onStatus, onUpgrade
   const [busy, setBusy] = useState(""); // "" | ad | revive
   const [notice, setNotice] = useState("");
   const mounted = useRef(true);
+  // Synchronous lock: a header tap and a card tap in the same frame must not
+  // start two ads (busy state only updates on the next render).
+  const busyRef = useRef(false);
+  const statusRef = useRef(null);
+  statusRef.current = status;
   const onStatusRef = useRef(onStatus);
   onStatusRef.current = onStatus;
 
@@ -48,9 +63,9 @@ export default function GemsStreakCard({ colors, refreshKey, onStatus, onUpgrade
   );
 
   const load = useCallback(async () => {
-    if (!token) return;
+    if (!token) return null;
     const res = await fetchGemStatus(token);
-    if (!mounted.current) return;
+    if (!mounted.current) return null;
     if (res.success) {
       applyStatus(res.data);
       if (res.data?.justGranted) {
@@ -58,18 +73,54 @@ export default function GemsStreakCard({ colors, refreshKey, onStatus, onUpgrade
           `+${res.data.justGranted.amount} gems from your ${res.data.justGranted.tier} tier this month!`,
         );
       }
+      return res.data;
     }
+    return null;
   }, [applyStatus, token]);
 
   useEffect(() => {
     load();
   }, [load, refreshKey, userId]);
 
+  // Claims the reward; retries once on a network/server error so a fully
+  // watched ad isn't lost to a blip. The server's atomic daily cap makes a
+  // retry safe (it can never grant more than the cap).
+  const claimWithRetry = async () => {
+    let res = await claimAdGems(token);
+    if (!res.success && !res.code && mounted.current) {
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      if (!mounted.current) return res;
+      res = await claimAdGems(token);
+    }
+    return res;
+  };
+
   const handleWatchAd = async () => {
-    if (busy) return;
+    if (busyRef.current || !token) return;
+    busyRef.current = true;
     setBusy("ad");
     setNotice("");
     try {
+      // Status can be stale (e.g. app left open past midnight): refresh it so
+      // today's ad allowance is correct before playing anything.
+      let current = statusRef.current;
+      if (!current || current.date !== getLocalDate()) {
+        current = (await load()) || current;
+        if (!mounted.current) return;
+      }
+      if (!current) {
+        Alert.alert("Gems", "Couldn't load your gems. Check your connection and try again.");
+        return;
+      }
+      if (current.isPro) return; // Pro is ad-free.
+      if (!current.ad?.eligible) {
+        Alert.alert(
+          "Daily limit reached",
+          "You've earned today's ad gems. Come back tomorrow for more.",
+        );
+        return;
+      }
+
       let watched = false;
       if (canShowRewardedAds()) {
         const result = await showRewardedAd({ userId });
@@ -100,18 +151,24 @@ export default function GemsStreakCard({ colors, refreshKey, onStatus, onUpgrade
       }
       if (!watched || !mounted.current) return;
 
-      const res = await claimAdGems(token);
+      const res = await claimWithRetry();
       if (!mounted.current) return;
       if (res.data) applyStatus(res.data);
       setNotice(res.success ? res.message : "");
       if (!res.success) Alert.alert("Gems", res.message);
     } finally {
+      busyRef.current = false;
       if (mounted.current) setBusy("");
     }
   };
 
+  const handleWatchAdRef = useRef(handleWatchAd);
+  handleWatchAdRef.current = handleWatchAd;
+  useImperativeHandle(ref, () => ({ watchAd: () => handleWatchAdRef.current() }), []);
+
   const handleRevive = async () => {
-    if (busy || !status) return;
+    if (busyRef.current || !status) return;
+    busyRef.current = true;
     setBusy("revive");
     setNotice("");
     try {
@@ -126,6 +183,7 @@ export default function GemsStreakCard({ colors, refreshKey, onStatus, onUpgrade
         if (res.code === "STATE_CHANGED") load();
       }
     } finally {
+      busyRef.current = false;
       if (mounted.current) setBusy("");
     }
   };
@@ -135,16 +193,33 @@ export default function GemsStreakCard({ colors, refreshKey, onStatus, onUpgrade
   const { gems, isPro, tier, streak, ad, monthlyGrant } = status;
   const tierStyle = TIER_STYLES[tier?.id] || { color: colors.primary, icon: "diamond" };
   const gemColor = isPro ? tierStyle.color : "#38BDF8";
+  const adsLeft = Number(ad?.rewardsLeftToday) || 0;
+  const balanceContent = (
+    <>
+      <Ionicons name="diamond" size={20} color={gemColor} />
+      <Text style={[styles.balanceText, { color: colors.text }]}>
+        {gems} {gems === 1 ? "gem" : "gems"}
+      </Text>
+    </>
+  );
 
   return (
     <View style={[styles.card, { backgroundColor: colors.cardBg, borderColor: colors.border }]}>
       <View style={styles.topRow}>
-        <View style={styles.balance}>
-          <Ionicons name="diamond" size={20} color={gemColor} />
-          <Text style={[styles.balanceText, { color: colors.text }]}>
-            {gems} {gems === 1 ? "gem" : "gems"}
-          </Text>
-        </View>
+        {isPro ? (
+          <View style={styles.balance}>{balanceContent}</View>
+        ) : (
+          // Free users: tapping the balance plays a rewarded ad (not Pro).
+          <TouchableOpacity
+            style={styles.balance}
+            onPress={handleWatchAd}
+            disabled={Boolean(busy)}
+            accessibilityRole="button"
+            accessibilityLabel={`${gems} gems. Watch an ad to earn ${ad?.rewardGems ?? 2} more`}
+          >
+            {balanceContent}
+          </TouchableOpacity>
+        )}
         {isPro && tier ? (
           <View style={[styles.tierChip, { borderColor: tierStyle.color }]}>
             <Text style={[styles.tierText, { color: tierStyle.color }]}>
@@ -170,6 +245,33 @@ export default function GemsStreakCard({ colors, refreshKey, onStatus, onUpgrade
             ? "This month's gems have been added."
             : "Your monthly gems arrive shortly."}
         </Text>
+      ) : null}
+
+      {!isPro ? (
+        ad?.eligible ? (
+          <TouchableOpacity
+            style={[styles.adBtn, { borderColor: "#38BDF8", opacity: busy ? 0.6 : 1 }]}
+            onPress={handleWatchAd}
+            disabled={Boolean(busy)}
+            accessibilityRole="button"
+          >
+            {busy === "ad" ? (
+              <ActivityIndicator color="#38BDF8" />
+            ) : (
+              <>
+                <Ionicons name="play-circle" size={18} color="#38BDF8" />
+                <Text style={styles.adText}>Watch ad · +{ad.rewardGems} 💎</Text>
+                <Text style={[styles.adLeft, { color: colors.textSecondary }]}>
+                  {adsLeft} left today
+                </Text>
+              </>
+            )}
+          </TouchableOpacity>
+        ) : (
+          <Text style={[styles.muted, { color: colors.textSecondary }]}>
+            You've earned today's ad gems. Come back tomorrow for more.
+          </Text>
+        )
       ) : null}
 
       {streak.broken ? (
@@ -204,24 +306,15 @@ export default function GemsStreakCard({ colors, refreshKey, onStatus, onUpgrade
                   </Text>
                 )}
               </TouchableOpacity>
-            ) : ad.eligible ? (
-              <TouchableOpacity
-                style={[styles.primaryBtn, { backgroundColor: "#38BDF8", opacity: busy ? 0.6 : 1 }]}
-                onPress={handleWatchAd}
-                disabled={Boolean(busy)}
-                accessibilityRole="button"
-              >
-                {busy === "ad" ? (
-                  <ActivityIndicator color="#FFF" />
-                ) : (
-                  <Text style={styles.primaryText}>Watch ad · +{ad.rewardGems} 💎</Text>
-                )}
-              </TouchableOpacity>
             ) : (
+              // The "Watch ad" button above the panel is the single entry
+              // point for earning gems, so it isn't duplicated here.
               <Text style={[styles.muted, { color: colors.textSecondary }]}>
                 {isPro
                   ? "Not enough gems. Your next monthly gems will arrive at the start of next month."
-                  : "Today's ad rewards are used up. Upgrade to Pro for monthly gems."}
+                  : ad?.eligible
+                    ? `Watch an ad above to earn ${ad.rewardGems} gems, then revive.`
+                    : "Today's ad rewards are used up. Upgrade to Pro for monthly gems."}
               </Text>
             )
           ) : null}
@@ -260,5 +353,21 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
   primaryText: { color: "#FFF", fontWeight: "800" },
+  adBtn: {
+    minHeight: 40,
+    borderWidth: 1,
+    borderRadius: 10,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    marginTop: 4,
+    paddingHorizontal: 10,
+    backgroundColor: "rgba(56, 189, 248, 0.10)",
+  },
+  adText: { color: "#38BDF8", fontWeight: "800" },
+  adLeft: { fontSize: 11, fontWeight: "600" },
   notice: { fontSize: 12, fontWeight: "700", marginTop: 4 },
 });
+
+export default forwardRef(GemsStreakCard);
