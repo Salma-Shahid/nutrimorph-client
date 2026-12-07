@@ -21,6 +21,7 @@ import {
   claimAdGems,
   fetchGemStatus,
   getLocalDate,
+  proReviveStreak,
   reviveStreak,
 } from "../services/gems";
 import { canShowRewardedAds, showRewardedAd } from "../services/ads";
@@ -166,21 +167,37 @@ function GemsStreakCard({ colors, refreshKey, onStatus, onUpgrade }, ref) {
   handleWatchAdRef.current = handleWatchAd;
   useImperativeHandle(ref, () => ({ watchAd: () => handleWatchAdRef.current() }), []);
 
+  // Free users revive via /revive (gems usually earned from ads); Pro users
+  // via the ad-free /pro-revive perk. Same response shape for both.
   const handleRevive = async () => {
     if (busyRef.current || !status) return;
+    const isProRevive = Boolean(status.isPro);
+    const cost = Number(status.streak?.reviveCost) || 2;
+    if (isProRevive && (Number(status.gems) || 0) < cost) {
+      // Never spend (or prompt an ad) without enough gems.
+      Alert.alert("Not enough gems", `Reviving your streak needs ${cost} gems.`);
+      return;
+    }
     busyRef.current = true;
     setBusy("revive");
     setNotice("");
     try {
-      const res = await reviveStreak(token);
+      const res = await (isProRevive ? proReviveStreak : reviveStreak)(token);
       if (!mounted.current) return;
-      if (res.userStats) await updateUserStats(res.userStats);
-      if (res.data) applyStatus(res.data);
       if (res.success) {
+        // Store first (header badge, StreakHeader), then the card's status.
+        if (res.userStats) await updateUserStats(res.userStats);
+        if (!mounted.current) return;
+        if (res.data) applyStatus(res.data);
         setNotice(res.message);
       } else {
+        // Errors never touch the balance/streak locally; only the server's
+        // current status (if sent) is applied, so nothing can look revived.
+        if (res.data) applyStatus(res.data);
         Alert.alert("Couldn't revive", res.message);
-        if (res.code === "STATE_CHANGED") load();
+        // Streak changed underneath us, or the Pro plan lapsed (the card
+        // then switches to the free flow).
+        if (res.code === "STATE_CHANGED" || res.code === "PRO_REQUIRED") load();
       }
     } finally {
       busyRef.current = false;
@@ -302,7 +319,7 @@ function GemsStreakCard({ colors, refreshKey, onStatus, onUpgrade }, ref) {
                   <ActivityIndicator color="#FFF" />
                 ) : (
                   <Text style={styles.primaryText}>
-                    Revive streak · {streak.reviveCost} 💎
+                    {isPro ? "Pro revive" : "Revive streak"} · {streak.reviveCost} 💎
                   </Text>
                 )}
               </TouchableOpacity>
@@ -311,7 +328,7 @@ function GemsStreakCard({ colors, refreshKey, onStatus, onUpgrade }, ref) {
               // point for earning gems, so it isn't duplicated here.
               <Text style={[styles.muted, { color: colors.textSecondary }]}>
                 {isPro
-                  ? "Not enough gems. Your next monthly gems will arrive at the start of next month."
+                  ? `Reviving needs ${streak.reviveCost} gems (you have ${gems}). Your next monthly gems arrive at the start of next month.`
                   : ad?.eligible
                     ? `Watch an ad above to earn ${ad.rewardGems} gems, then revive.`
                     : "Today's ad rewards are used up. Upgrade to Pro for monthly gems."}

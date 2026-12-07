@@ -48,6 +48,13 @@ export const reviveStreak = (token) =>
     axios.post(`${API_BASE_URL}/api/gems/revive`, { date: getLocalDate() }, headers(token)),
   );
 
+// Pro perk: spend gems to revive a broken streak, no ad. Same response shape
+// as reviveStreak; 403 PRO_REQUIRED if the plan is no longer Pro.
+export const proReviveStreak = (token) =>
+  call(() =>
+    axios.post(`${API_BASE_URL}/api/gems/pro-revive`, { date: getLocalDate() }, headers(token)),
+  );
+
 // Visual style per Pro tier.
 export const TIER_STYLES = {
   emerald: { color: "#10B981", icon: "diamond" },
