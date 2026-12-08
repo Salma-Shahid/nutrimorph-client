@@ -1,10 +1,15 @@
-import React from "react";
+import React, { useEffect, useSyncExternalStore } from "react";
 import { View, StyleSheet, Platform } from "react-native";
 import Constants from "expo-constants";
 import { useAuthStore } from "../store/useAuthStore";
 import { getThemeColors } from "../theme/colors";
 import { isActiveProUser } from "../utils/subscription";
-import { areMobileAdsReady, getBannerAdUnitId } from "../services/ads";
+import {
+  areMobileAdsReady,
+  ensureMobileAdsReady,
+  getBannerAdUnitId,
+  subscribeAdsReady,
+} from "../services/ads";
 
 let BannerAd, BannerAdSize;
 try {
@@ -19,16 +24,19 @@ export default function AdBanner() {
   const { user, theme } = useAuthStore();
   const colors = getThemeColors(theme);
   const isPro = isActiveProUser(user);
+  // Re-renders when ads become ready (e.g. after a retried initialization).
+  const adsReady = useSyncExternalStore(subscribeAdsReady, areMobileAdsReady);
 
   // Check if running inside Expo Go or Web where native AdMob modules are unsupported
   const isExpoGo = Constants.appOwnership === "expo";
-  if (
-    isPro ||
-    isExpoGo ||
-    Platform.OS === "web" ||
-    !BannerAd ||
-    !areMobileAdsReady()
-  ) {
+  const eligible = !isPro && !isExpoGo && Platform.OS !== "web" && !!BannerAd;
+
+  // If startup initialization failed, ask for a retry when a banner mounts.
+  useEffect(() => {
+    if (eligible && !adsReady) ensureMobileAdsReady("banner");
+  }, [eligible, adsReady]);
+
+  if (!eligible || !adsReady) {
     return null;
   }
 
@@ -52,7 +60,10 @@ export default function AdBanner() {
         }}
         onAdLoaded={() => console.log("AdMob banner loaded successfully.")}
         onAdFailedToLoad={(error) =>
-          console.error("AdMob banner failed to load:", error)
+          console.warn("[Ads] banner failed to load", {
+            code: error?.code ?? null,
+            message: error?.message,
+          })
         }
       />
     </View>

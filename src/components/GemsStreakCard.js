@@ -24,7 +24,12 @@ import {
   proReviveStreak,
   reviveStreak,
 } from "../services/gems";
-import { canShowRewardedAds, showRewardedAd } from "../services/ads";
+import {
+  canShowRewardedAds,
+  ensureRewardedAdsReady,
+  getAdsStatus,
+  showRewardedAd,
+} from "../services/ads";
 
 // Gems balance, Pro tier, and the broken-streak revive flow.
 // Free: tap the card (or the header 💎) to watch a rewarded ad for +2 gems,
@@ -123,7 +128,11 @@ function GemsStreakCard({ colors, refreshKey, onStatus, onUpgrade }, ref) {
       }
 
       let watched = false;
-      if (canShowRewardedAds()) {
+      // If startup ad initialization failed, retry it before giving up.
+      const adsAvailable =
+        canShowRewardedAds() || (await ensureRewardedAdsReady());
+      if (!mounted.current) return;
+      if (adsAvailable) {
         const result = await showRewardedAd({ userId });
         watched = result.rewarded;
         if (!watched) {
@@ -148,6 +157,7 @@ function GemsStreakCard({ colors, refreshKey, onStatus, onUpgrade }, ref) {
           ),
         );
       } else {
+        console.warn("[Ads] 'Ads unavailable' shown to user", getAdsStatus());
         Alert.alert("Ads unavailable", "Ads can't be shown right now. Please try again later.");
       }
       if (!watched || !mounted.current) return;
