@@ -5,3 +5,7 @@ android
 ios
 dist
 build
+
+# Local env files: EAS builds read AdMob IDs from EAS Environment Variables
+.env
+.env*.local
